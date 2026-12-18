@@ -1,0 +1,14 @@
+# Your settings, including your API key if you saved it in Settings
+config.json
+
+# Local environment and runtime files
+.venv/
+logs/
+__pycache__/
+*.pyc
+
+# OS / editor clutter
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
