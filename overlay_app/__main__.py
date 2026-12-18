@@ -23,7 +23,7 @@ from .config import LOG_DIR, anthropic_key, load_config, save_config  # noqa: E4
 from .hotkeys import start_hotkeys  # noqa: E402
 from PySide6.QtCore import QTimer  # noqa: E402
 
-from .overlay import Orb, Overlay, SettingsDialog, orb_menu  # noqa: E402
+from .overlay import Orb, Overlay, SettingsDialog, orb_menu, pretty_hotkey  # noqa: E402
 from .voice import FILLERS, ContinuousListener, Speaker, Transcriber, normalize  # noqa: E402
 
 RESET_PHRASES = {"new conversation", "start over", "reset", "new chat", "clear conversation"}
@@ -113,6 +113,7 @@ class Controller:
             self.cfg["hotkeys"]["stop"]: self.bridge.stop.emit,
             self.cfg["hotkeys"]["toggle_overlay"]: self.bridge.toggle.emit,
         }, lambda m: self.bridge.log.emit("error", m))
+        QTimer.singleShot(900, self._first_run_check)
         threading.Thread(target=self._task_loop, daemon=True, name="tasks").start()
         threading.Thread(target=self._stt_loop, daemon=True, name="stt").start()
         threading.Thread(target=self._warm_up, args=(True,), daemon=True).start()
@@ -267,7 +268,8 @@ class Controller:
             if warn:
                 self.bridge.log.emit("error", warn)
         elif not anthropic_key(self.cfg):
-            self.bridge.log.emit("error", "No Anthropic API key yet. Add it in Settings (⚙) or set ANTHROPIC_API_KEY.")
+            self.bridge.log.emit("error", "No Anthropic API key yet. Right-click the orb → Settings…, "
+                                          "or set ANTHROPIC_API_KEY.")
         try:
             self.bridge.status.emit("idle", "Loading speech model…")
             self.transcriber.load()
@@ -501,23 +503,40 @@ class Controller:
         threading.Thread(target=reset, daemon=True).start()
 
     # ------------------------------------------------------------ settings
-    def open_settings(self):
-        dlg = SettingsDialog(self.cfg)
-        if dlg.exec():
-            old_voice = dict(self.cfg["voice"])
-            self.cfg = dlg.apply()
-            save_config(self.cfg)
-            self.overlay.cfg = self.cfg
-            self.stop_all()
-            voice_changed = self.cfg["voice"] != old_voice
+    def _first_run_check(self):
+        """A brand-new user with no API key gets Settings opened for them, with a short welcome."""
+        if self.cfg["backend"] == "claude" and not anthropic_key(self.cfg):
+            self.open_settings(welcome=True)
 
-            def rebuild():  # waits for the stopped task to unwind without freezing the panel
-                if voice_changed:
-                    self._build_voice()
-                with self.agent_lock:
-                    self._build_backend()
-                self._warm_up()
-            threading.Thread(target=rebuild, daemon=True).start()
+    def open_settings(self, welcome: bool = False):
+        dlg = SettingsDialog(self.cfg, welcome=welcome)
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        if not dlg.exec():
+            if welcome:
+                self.bridge.log.emit("error", "No API key yet. Right-click the orb and choose Settings… when you're ready.")
+                self.orb.setToolTip("Nova needs an API key: right-click → Settings…")
+            return
+        old_voice = dict(self.cfg["voice"])
+        self.cfg = dlg.apply()
+        save_config(self.cfg)
+        self.overlay.cfg = self.cfg
+        self.stop_all()
+        voice_changed = self.cfg["voice"] != old_voice
+
+        def rebuild():  # waits for the stopped task to unwind without freezing the panel
+            if voice_changed:
+                self._build_voice()
+            with self.agent_lock:
+                self._build_backend()
+            self._warm_up()
+            ready = self.cfg["backend"] == "ollama" or bool(anthropic_key(self.cfg))
+            if welcome and ready:
+                hk = pretty_hotkey(self.cfg["hotkeys"]["talk"])
+                self.bridge.log.emit("info", f"All set. Press {hk} and start talking.")
+                self.speaker.say(f"All set. Press {hk.replace('+', ' ')} and start talking.")
+        threading.Thread(target=rebuild, daemon=True).start()
 
     def remember_position(self, x: int, y: int):
         self.cfg["overlay"]["x"], self.cfg["overlay"]["y"] = x, y

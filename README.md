@@ -29,10 +29,9 @@
 ## Install
 
 1. Download this repo: **Code → Download ZIP** (then unzip it), or `git clone` it.
-2. Double-click **`setup.bat`**. It creates a private Python environment in `.venv`, installs the packages and downloads the speech model. This takes a few minutes the first time. If you have Ollama, it also offers to download a local model; that's optional.
-3. Double-click **`run.bat`**. The orb appears at the top of your screen.
-4. Right-click the orb, choose **Settings…**, and paste your Anthropic API key. You can set the `ANTHROPIC_API_KEY` environment variable instead.
-5. Press **Ctrl+Alt+Space** and start talking.
+2. Double-click **`setup.bat`**. If Windows shows "Windows protected your PC", click **More info → Run anyway**. That's normal for scripts downloaded from the internet. Setup creates a private Python environment in `.venv`, installs the packages and downloads the speech model, which takes a few minutes the first time. If anything fails, it stops and says what to do. If you have Ollama, it also offers to download a local model; that's optional.
+3. Double-click **`run.bat`**. The orb appears at the top of your screen, and a **Welcome to Nova** window asks for your Anthropic API key. Paste it and click **Save**. To skip this step, set the `ANTHROPIC_API_KEY` environment variable instead.
+4. Press **Ctrl+Alt+Space** and start talking. The first time the mic turns on, Windows may ask whether Python can use your microphone; allow it.
 
 If nothing appears, run **`run-debug.bat`** to see the error. Logs go to `logs\overlay.log`.
 

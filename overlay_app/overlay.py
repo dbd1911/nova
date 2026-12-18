@@ -473,11 +473,25 @@ def orb_menu(parent_cb: dict, listening: bool, pos: QPoint, hotkeys: dict):
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, cfg: dict, parent=None):
+    def __init__(self, cfg: dict, parent=None, welcome: bool = False):
         super().__init__(parent, Qt.WindowStaysOnTopHint | Qt.Dialog)
-        self.setWindowTitle("Nova settings")
+        self.setWindowTitle("Welcome to Nova" if welcome else "Nova settings")
         self.cfg = cfg
-        f = QFormLayout(self)
+        outer = QVBoxLayout(self)
+        f = QFormLayout()
+        if welcome:
+            hi = QLabel(
+                "<b>Welcome to Nova.</b> One step before you start: paste your Anthropic API key below "
+                "(get one at <a href='https://console.anthropic.com/'>console.anthropic.com</a>) and click Save."
+                "<br><br>Prefer to run fully offline? Set <b>Backend</b> to <i>ollama</i> instead."
+                "<br><br>After that, press <b>Ctrl+Alt+Space</b> and just talk. The orb at the top of your screen "
+                "glows while Nova listens and works. Right-click it any time for this window.")
+            hi.setWordWrap(True)
+            hi.setOpenExternalLinks(True)
+            hi.setFixedWidth(500)
+            hi.setStyleSheet("background: #eef6ff; border: 1px solid #bcd8ff; border-radius: 6px; padding: 10px;")
+            outer.addWidget(hi)
+        outer.addLayout(f)
 
         self.backend = QComboBox()
         self.backend.addItems(["claude", "ollama"])
@@ -566,6 +580,9 @@ class SettingsDialog(QDialog):
         note = QLabel("Hotkeys and other options live in config.json. Changes apply immediately.")
         note.setStyleSheet("color: gray;")
         f.addRow(note)
+        if welcome:
+            self.api_key.setPlaceholderText("Paste your API key here (it starts with sk-ant-)")
+            self.api_key.setFocus()
         btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
