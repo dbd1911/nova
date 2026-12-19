@@ -4,6 +4,9 @@ All notable changes to Nova are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+- Project logo, shown at the top of the README.
+
 ## [1.0.0] - 2026-12-18
 
 First public version.

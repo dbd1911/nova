@@ -1,10 +1,14 @@
-# Nova
+<p align="center">
+  <img src="docs/logo.jpg" alt="Nova: computer use AI" width="300">
+</p>
 
-[![Tests](https://github.com/dbd1911/nova/actions/workflows/tests.yml/badge.svg)](https://github.com/dbd1911/nova/actions/workflows/tests.yml)
-![Version](https://img.shields.io/badge/version-1.0.0-2563eb)
-![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
-![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-3776AB)
-[![License: MIT](https://img.shields.io/badge/license-MIT-22c55e)](LICENSE)
+<p align="center">
+  <a href="https://github.com/dbd1911/nova/actions/workflows/tests.yml"><img src="https://github.com/dbd1911/nova/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
+  <a href="https://github.com/dbd1911/nova/releases/latest"><img src="https://img.shields.io/badge/version-1.0.0-2563eb" alt="Version 1.0.0"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6" alt="Windows 10 | 11">
+  <img src="https://img.shields.io/badge/python-3.11%20%7C%203.12-3776AB" alt="Python 3.11 | 3.12">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-22c55e" alt="License: MIT"></a>
+</p>
 
 **Talk to your PC and it does what you ask.** Nova is a voice assistant for Windows that lives in a small status pill at the top of your screen. You speak a request ("open Word and write a letter to Nelson about Tuesday's meeting", "draft a reply to the last email in Gmail"), and an AI model carries it out with your mouse and keyboard while you watch.
 
