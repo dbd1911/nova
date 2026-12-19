@@ -1,17 +1,15 @@
 # Nova
 
-**Talk to your PC and it does what you ask.** Nova is a voice assistant for Windows that lives in a small glowing orb at the top of your screen. You speak a request ("open Word and write a letter to Nelson about Tuesday's meeting", "draft a reply to the last email in Gmail"), and an AI model carries it out with your mouse and keyboard while you watch.
+**Talk to your PC and it does what you ask.** Nova is a voice assistant for Windows that lives in a small status pill at the top of your screen. You speak a request ("open Word and write a letter to Nelson about Tuesday's meeting", "draft a reply to the last email in Gmail"), and an AI model carries it out with your mouse and keyboard while you watch.
 
-![Nova's orb in each state](docs/orb-states.png)
-
-*Left to right: mic off, listening, hearing you, thinking, working, speaking.*
+![Nova's status pill: Off, Listening, Working](docs/status-pill.png)
 
 > ⚠️ **Nova controls your real computer.** It clicks and types on its own, without asking first. Keep the kill switch (**Ctrl+Alt+X**) handy, and don't leave it running unattended on accounts you care about. See [Safety](#safety).
 
 ## What it does
 
 - **Always-on listening.** Turn the mic on once and just talk. A pause ends each request, and requests run back to back.
-- **Acts first, talks little.** It says "On it", does the task, and replies in a few words. It only explains things when you ask.
+- **Acts first, talks little.** It says "On it" once, does everything you asked, then tells you it's done in a few words. It only explains things when you ask.
 - **Interrupt any time.** Talk over it to cut it off and correct it ("no, the other one"), or say "stop".
 - **Natural voice.** Replies use Microsoft's neural voices, with built-in Windows voices as an offline fallback.
 - **Your choice of brain.** Claude (via the Anthropic API, using Claude's computer-use toolset) or a local vision model through Ollama.
@@ -30,32 +28,29 @@
 
 1. Download this repo: **Code → Download ZIP** (then unzip it), or `git clone` it.
 2. Double-click **`setup.bat`**. If Windows shows "Windows protected your PC", click **More info → Run anyway**. That's normal for scripts downloaded from the internet. Setup creates a private Python environment in `.venv`, installs the packages and downloads the speech model, which takes a few minutes the first time. If anything fails, it stops and says what to do. If you have Ollama, it also offers to download a local model; that's optional.
-3. Double-click **`run.bat`**. The orb appears at the top of your screen, and a **Welcome to Nova** window asks for your Anthropic API key. Paste it and click **Save**. To skip this step, set the `ANTHROPIC_API_KEY` environment variable instead.
+3. Double-click **`run.bat`**. The status pill appears at the top of your screen, and a **Welcome to Nova** window asks for your Anthropic API key. Paste it and click **Save**. To skip this step, set the `ANTHROPIC_API_KEY` environment variable instead.
 4. Press **Ctrl+Alt+Space** and start talking. The first time the mic turns on, Windows may ask whether Python can use your microphone; allow it.
 
 If nothing appears, run **`run-debug.bat`** to see the error. Logs go to `logs\overlay.log`.
 
 ## Using it
 
-### The orb
+### The status pill
 
-| Glow | Meaning |
+| Pill | Meaning |
 |---|---|
-| Grey, no glow | Mic off, idle |
-| Green, breathing | Listening |
-| Red | Hearing you |
-| Purple, pulsing | Thinking / transcribing |
-| Blue, pulsing | Working on your PC |
-| Cyan | Speaking |
+| ● **Off** (grey) | Mic off |
+| ● **Listening** (green) | Waiting for you. The dot brightens while you talk. |
+| ● **Working** (blue, slow pulse) | Doing your request, from the moment you stop talking until it's done |
 
-**Left-click** the orb to open or close the panel (activity log, text box, buttons). **Right-click** it for a menu (listening on/off, stop, new conversation, settings, quit). **Drag** it anywhere; it remembers where you put it. The orb is hidden from Nova's own screenshots, and if Nova needs to click underneath it, the orb steps aside for that click.
+**Left-click** the pill to open or close the panel (activity log, text box, buttons). **Right-click** it for a menu (listening on/off, stop, new conversation, settings, quit). **Drag** it anywhere; it remembers where you put it. If Nova needs to click something underneath the pill, the pill steps aside for that click.
 
 ### Controls
 
 | Do this | To |
 |---|---|
 | **Ctrl+Alt+Space** or right-click → Start listening | Turn always-on listening on or off. While it's on, everything you say becomes a request. |
-| Just talk | Each pause of about 0.8 s ends a request. Anything you add while a task is running gets folded into it ("…his name is Nelson", "then open Spotify"). |
+| Just talk | Pausing mid-sentence is fine: Nova waits for you to finish before it acts. Anything you add while it's working gets folded into the current task ("…his name is Nelson", "then open Spotify"). |
 | **Talk over it** | It stops speaking as soon as you start talking, and takes what you say as a correction or a new request. |
 | **Ctrl+Alt+Space** while it's talking | Cut the speech off silently. The mic stays on. |
 | Say **"stop"** / **"cancel"** | Stop the current task and clear the queue. |
@@ -68,11 +63,11 @@ If nothing appears, run **`run-debug.bat`** to see the error. Logs go to `logs\o
 
 **Wake word (optional):** set one in Settings, such as `nova`. Then only speech that starts with it ("Nova, open Spotify") becomes a request. That's useful if there's a TV, music or other people in the room. When Nova asks you a question, you can answer without the wake word.
 
-**Talking over it:** while Nova speaks, the mic keeps listening, but your voice only counts once it's clearly louder than Nova's own voice coming back through your speakers. That way it doesn't interrupt itself. This always works with headphones. With loud speakers right next to the mic, turn them down or lower `voice.barge_in_ratio` (default 1.8).
+**Talking over it:** while Nova speaks, the mic keeps listening, but your voice only counts once it's clearly louder than Nova's own voice coming back through your speakers. Anything the mic picks up that matches what Nova was just saying is ignored, so it never answers itself. This always works with headphones. With loud speakers right next to the mic, turn them down or lower `voice.barge_in_ratio` (default 1.8).
 
 ## Configuration
 
-Settings (right-click the orb → **Settings…**) covers the common options: backend, model, speed, voice, speech model and wake word. Everything else is in `config.json`, which is created the first time you save Settings. Any key you leave out falls back to the defaults in [`overlay_app/config.py`](overlay_app/config.py). Useful extras:
+Settings (right-click the pill → **Settings…**) covers the common options: backend, model, speed, voice, speech model and wake word. Everything else is in `config.json`, which is created the first time you save Settings. Any key you leave out falls back to the defaults in [`overlay_app/config.py`](overlay_app/config.py). Useful extras:
 
 | Key | What it does |
 |---|---|
@@ -84,7 +79,7 @@ Settings (right-click the orb → **Settings…**) covers the common options: ba
 | `voice.device` | `cuda` (with `compute_type: "float16"`) for faster transcription on an NVIDIA GPU. |
 | `screen.monitor` | Which monitor to control (1 = primary). |
 | `hotkeys` | For example `"<ctrl>+<alt>+<space>"`. |
-| `overlay.mode` | `"orb"` (default) or `"panel"` to always show the full panel. |
+| `overlay.mode` | `"orb"` (default, the status pill) or `"panel"` to always show the full panel. |
 
 ## Safety
 
@@ -110,9 +105,9 @@ panel text box ─────────────────────�
 | `overlay_app/backends.py` | The agent loop. `ClaudeBackend` uses Claude's `computer_toolset_20260801` (or the older `computer_20251124` tool for earlier models); `OllamaBackend` prompts a local vision model for JSON actions. |
 | `overlay_app/computer.py` | Screen capture, coordinate scaling and mouse/keyboard execution. |
 | `overlay_app/voice.py` | Always-on listener with talk-over detection, Whisper transcription, and interruptible speech. |
-| `overlay_app/overlay.py` | The orb, the panel and the Settings dialog (PySide6). |
+| `overlay_app/overlay.py` | The status pill, the panel and the Settings dialog (PySide6). |
 | `overlay_app/hotkeys.py` | Global hotkeys via Windows `RegisterHotKey`. |
-| `overlay_app/__main__.py` | Wires it all together: task queue, mid-task corrections, stop/interrupt handling. |
+| `overlay_app/__main__.py` | Wires it all together: joining requests split by pauses, the task queue, mid-task corrections, echo rejection, stop/interrupt handling. |
 
 ## Troubleshooting
 

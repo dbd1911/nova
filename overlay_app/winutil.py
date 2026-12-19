@@ -54,11 +54,27 @@ def set_no_activate(hwnd: int, on: bool) -> None:
     user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style)
 
 
+WDA_MONITOR = 0x1
+last_capture_error = 0
+
+
 def exclude_from_capture(hwnd: int) -> bool:
-    """Hide the overlay from screenshots (Windows 10 2004+). Returns False if unsupported."""
+    """Keep the window out of screenshots.
+
+    Tries to remove it entirely (Windows 10 2004+). If that's refused, falls back to having it
+    show as a plain dark box in screenshots, which is still far better than hiding and re-showing
+    it (blinking) for every screenshot. Returns True if either worked.
+    """
+    global last_capture_error
     if not IS_WIN or not hwnd:
         return False
-    return bool(user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE))
+    if user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE):
+        return True
+    last_capture_error = ctypes.get_last_error()
+    if user32.SetWindowDisplayAffinity(hwnd, WDA_MONITOR):
+        return True
+    last_capture_error = ctypes.get_last_error()
+    return False
 
 
 def get_foreground() -> int:

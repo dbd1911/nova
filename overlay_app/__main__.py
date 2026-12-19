@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import queue
 import random
+import re
 import sys
 import threading
 import time
@@ -70,6 +71,12 @@ class Controller:
         self.listener = None
         self.wake_armed_until = 0.0
         self.hearing = False
+        self._inflight = 0
+        self._inflight_lock = threading.Lock()
+        self._pending: list[str] = []
+        self._pending_due = 0.0
+        self._pending_lock = threading.Lock()
+        self._last_ack = 0.0
 
         b, o = self.bridge, self.overlay
         b.invoke.connect(lambda job: job())
@@ -116,6 +123,7 @@ class Controller:
         QTimer.singleShot(900, self._first_run_check)
         threading.Thread(target=self._task_loop, daemon=True, name="tasks").start()
         threading.Thread(target=self._stt_loop, daemon=True, name="stt").start()
+        threading.Thread(target=self._dispatch_loop, daemon=True, name="dispatch").start()
         threading.Thread(target=self._warm_up, args=(True,), daemon=True).start()
         self.refresh_status()
 
@@ -140,7 +148,7 @@ class Controller:
         barge = bool(v.get("barge_in", True))
         mute = bool(v.get("mute_while_speaking", True)) and not barge
         self.listener = ContinuousListener(
-            on_utterance=lambda audio, meta: self.utterances.put((audio, meta)),
+            on_utterance=self._on_utterance,
             sample_rate=v["sample_rate"],
             silence_seconds=v["silence_seconds"],
             max_seconds=v["max_record_seconds"],
@@ -157,18 +165,17 @@ class Controller:
             self.start_listening()
 
     def _before_capture(self):
-        # If Windows can't exclude the overlay from screenshots, hide it for the instant of capture.
+        # Only the big panel is worth hiding for a screenshot. The small status pill is left alone
+        # (no blinking); the model is told to ignore it.
         self._hid_for_capture = False
-        panel_leaks = not self.overlay.capture_excluded and self.overlay.isVisible()
-        orb_leaks = not self.orb.capture_excluded and self.orb.isVisible()
-        if panel_leaks or orb_leaks:
-            self._hide_overlay()
+        if not self.overlay.capture_excluded and self.overlay.isVisible():
+            self.run_on_ui(self.overlay.hide_for_agent)
             self._hid_for_capture = True
             time.sleep(0.06)
 
     def _after_capture(self):
         if getattr(self, "_hid_for_capture", False):
-            self._show_overlay()
+            self.run_on_ui(self.overlay.show_after_agent)
             self._hid_for_capture = False
 
     def run_on_ui(self, fn, timeout: float = 1.0):
@@ -189,7 +196,7 @@ class Controller:
     # Window changes go through Qt on the UI thread. Hiding the window natively from a worker
     # thread left Qt out of sync, which is what froze the panel's buttons.
     def _hide_overlay(self):
-        self.run_on_ui(lambda: (self.overlay.hide_for_agent(), self.orb.hide_for_agent()))
+        self.run_on_ui(lambda: (self.overlay.hide_for_agent(), self.orb.hide_for_agent()))  # for clicks under them
 
     def _show_overlay(self):
         self.run_on_ui(lambda: (self.overlay.show_after_agent(), self.orb.show_after_agent()))
@@ -228,10 +235,7 @@ class Controller:
         save_config(self.cfg)
 
     def _report_capture(self, ok: bool):
-        log.info("overlay excluded from screenshots: %s", ok)
-        if not ok:
-            self.bridge.log.emit("info", "Windows can't hide the panel from screenshots here; "
-                                         "it will blink out briefly for each one.")
+        log.info("overlay kept out of screenshots: %s (last error %s)", ok, winutil.last_capture_error)
 
     def _build_backend(self):
         cfg = self.cfg
@@ -268,7 +272,7 @@ class Controller:
             if warn:
                 self.bridge.log.emit("error", warn)
         elif not anthropic_key(self.cfg):
-            self.bridge.log.emit("error", "No Anthropic API key yet. Right-click the orb → Settings…, "
+            self.bridge.log.emit("error", "No Anthropic API key yet. Right-click the status pill → Settings…, "
                                           "or set ANTHROPIC_API_KEY.")
         try:
             self.bridge.status.emit("idle", "Loading speech model…")
@@ -342,15 +346,26 @@ class Controller:
             self.speaker.stop()
             self.bridge.log.emit("info", "(interrupted)")
 
-    def _is_echo(self, text: str) -> bool:
-        """Did the mic just pick up the assistant's own words rather than the user?"""
-        if time.time() - self.speaker.last_text_at > 30:
+    def _is_echo(self, text: str, meta: dict) -> bool:
+        """Did the mic pick up Nova's own voice from the speakers rather than the user?
+
+        Only possible if Nova was speaking while this audio was recorded; then it's an echo when
+        (nearly) every word heard is a word Nova was saying.
+        """
+        said_text = self.speaker.spoke_during(meta.get("start", 0), meta.get("end", time.time()))
+        if not said_text:
             return False
-        said = set(normalize(self.speaker.last_text).split())
+        said = set(normalize(said_text).split())
         heard = normalize(text).split()
-        if len(heard) < 3 or not said:
+        if not heard or not said:
             return False
-        return sum(w in said for w in heard) / len(heard) >= 0.75
+        overlap = sum(w in said for w in heard) / len(heard)
+        return overlap >= (0.6 if len(heard) >= 4 else 0.99)
+
+    def _on_utterance(self, audio, meta):
+        with self._inflight_lock:
+            self._inflight += 1
+        self.utterances.put((audio, meta))
 
     def _stt_loop(self):
         while True:
@@ -358,40 +373,48 @@ class Controller:
             if item is None:
                 return
             audio, meta = item
-            if self.listener.error:
-                self.bridge.log.emit("error", self.listener.error)
-            if not self.busy:
-                self.bridge.status.emit("transcribing", "Transcribing…")
-            t0 = time.time()
             try:
-                text = self.transcriber.transcribe(audio, self.listener.sr)
-            except Exception as e:
-                self.bridge.log.emit("error", f"Transcription failed: {e}")
-                text = ""
-            dt = time.time() - t0
-            if text and meta.get("barge_in") and self._is_echo(text):
-                self.bridge.log.emit("info", f"(ignored own voice: “{text}”)")
-                text = ""
-            if text:
-                log.info("heard (%.1fs, %.1fs audio): %s", dt, audio.size / self.listener.sr, text)
-                self.bridge.log.emit("timing", f"speech-to-text {dt:.1f}s")
-                self.on_heard(text)
+                if self.listener.error:
+                    self.bridge.log.emit("error", self.listener.error)
+                if not self.busy:
+                    self.bridge.status.emit("transcribing", "Transcribing…")
+                t0 = time.time()
+                try:
+                    text = self.transcriber.transcribe(audio, self.listener.sr)
+                except Exception as e:
+                    self.bridge.log.emit("error", f"Transcription failed: {e}")
+                    text = ""
+                dt = time.time() - t0
+                if text and self._is_echo(text, meta):
+                    log.info("ignored own voice: %s", text)
+                    self.bridge.log.emit("info", f"(ignored own voice: “{text}”)")
+                    text = ""
+                if text:
+                    log.info("heard (%.1fs, %.1fs audio): %s", dt, audio.size / self.listener.sr, text)
+                    self.bridge.log.emit("timing", f"speech-to-text {dt:.1f}s")
+                    self.on_heard(text)
+            finally:
+                with self._inflight_lock:
+                    self._inflight -= 1
             self.refresh_status()
 
     def on_heard(self, text: str):
-        """Route one transcribed utterance: a control phrase, or a request for the queue."""
+        """Route one transcribed utterance: a control phrase now, or part of a request."""
         n = normalize(text)
         ww = normalize(self.cfg["voice"].get("wake_word", ""))
         if n in STOP_PHRASES:
             self.bridge.heard.emit(text)
+            self._drop_pending()
             self.stop_all()
             return
         if n in SLEEP_PHRASES:
             self.bridge.heard.emit(text)
+            self._drop_pending()
             if self.listener.running:
                 self.bridge.talk.emit()
             return
-        if ww:
+        continuing = bool(self._pending)
+        if ww and not continuing:
             words = n.split()
             wwords = ww.split()
             for lead in (wwords, ["hey"] + wwords, ["ok"] + wwords, ["okay"] + wwords):
@@ -409,17 +432,53 @@ class Controller:
                 return
             text = text.strip(" ,")
             n = normalize(text)
-        if self.cfg["voice"].get("ignore_fillers", True) and n in FILLERS and time.time() > self.wake_armed_until:
+        if (not continuing and self.cfg["voice"].get("ignore_fillers", True) and n in FILLERS
+                and time.time() > self.wake_armed_until):
             self.bridge.log.emit("info", f"(ignored “{text}”)")
             return
-        self.bridge.heard.emit(text)
-        if n in RESET_PHRASES:
+        if n in RESET_PHRASES and not continuing:
+            self.bridge.heard.emit(text)
             self.new_chat()
             self.speaker.say("Okay, starting fresh.")
             return
-        self.enqueue(text)
+        self._add_pending(text)
+
+    # ------------------------------------------------------------ joining a request split by pauses
+    # People pause mid-sentence. Instead of acting on the first fragment, hold it briefly and glue on
+    # whatever follows: wait while you're still talking or a fragment is still being transcribed, and
+    # longer if the text so far sounds unfinished ("…and", "…how...").
+    UNFINISHED = re.compile(r"(\.\.\.|…|,|\b(and|but|or|so|then|to|the|a|an|that|because|with|of|for|"
+                            r"um|uh|like|my|your|is|are|which|who|if|when)\s*)$", re.I)
+
+    def _add_pending(self, text: str):
+        with self._pending_lock:
+            self._pending.append(text.strip())
+            joined = " ".join(self._pending)
+            wait = 2.0 if self.UNFINISHED.search(joined.rstrip()) else 0.6
+            self._pending_due = time.time() + wait
+        self.bridge.heard.emit(joined)
+
+    def _drop_pending(self):
+        with self._pending_lock:
+            self._pending.clear()
+
+    def _dispatch_loop(self):
+        while True:
+            time.sleep(0.1)
+            with self._pending_lock:
+                if not self._pending or time.time() < self._pending_due:
+                    continue
+                if self.hearing or self._inflight > 0:
+                    continue   # more of the same request is on its way
+                text = " ".join(self._pending).strip()
+                self._pending.clear()
+            if text:
+                self.enqueue(text)
 
     # ------------------------------------------------------------ tasks
+    def _working(self) -> bool:
+        return self.busy or not self.tasks.empty()
+
     def enqueue(self, text: str):
         text = text.strip()
         if not text:
@@ -427,15 +486,17 @@ class Controller:
         ack = self.cfg["voice"].get("acknowledge", True)
         if self.busy and self.tasks.empty() and hasattr(self.backend, "add_update"):
             # The task in progress picks this up at its next step ("also…", "no, the other one").
+            # No spoken reply: it's already working, and talking now would talk over the user.
             self.backend.add_update(text)
             self.bridge.log.emit("queued", f"Added to current task: {text}")
-            if ack:
-                self.speaker.say("Got it.")
         else:
-            if self.busy or not self.tasks.empty():
+            starting = not self._working()
+            if not starting:
                 self.bridge.log.emit("queued", f"Queued: {text}")
             self.tasks.put(text)
-            if ack:
+            # One acknowledgement when work begins; nothing more until everything is done.
+            if ack and starting and time.time() - self._last_ack > 6:
+                self._last_ack = time.time()
                 self.speaker.say(random.choice(ACKS))
         self.refresh_status()
 
@@ -455,9 +516,12 @@ class Controller:
                     reply = self.backend.run(text, stop)
                     self.bridge.log.emit("reply", reply)
                     self.bridge.log.emit("timing", f"task {time.time() - t0:.1f}s")
-                    self.speaker.say(reply)
-                    if reply.rstrip().endswith("?"):  # also lets a bare "okay"/"yes" through
-                        # it asked something: accept the answer without the wake word
+                    asks = reply.rstrip().endswith("?")
+                    # Speak when the whole job is finished, or when Nova needs an answer.
+                    if asks or (self.tasks.empty() and not self._pending):
+                        self.speaker.say(reply)
+                    if asks:
+                        # accept the answer without the wake word (and let a bare "yes"/"okay" through)
                         self.wake_armed_until = time.time() + 15 + len(reply) / 12
                 except Stopped:
                     pass  # stop_all already reported it
@@ -483,6 +547,7 @@ class Controller:
         return n
 
     def stop_all(self):
+        self._drop_pending()
         dropped = self._clear_queue()
         was_busy = self.busy
         self.current_stop.set()
@@ -515,7 +580,7 @@ class Controller:
         dlg.activateWindow()
         if not dlg.exec():
             if welcome:
-                self.bridge.log.emit("error", "No API key yet. Right-click the orb and choose Settings… when you're ready.")
+                self.bridge.log.emit("error", "No API key yet. Right-click the status pill and choose Settings… when you're ready.")
                 self.orb.setToolTip("Nova needs an API key: right-click → Settings…")
             return
         old_voice = dict(self.cfg["voice"])

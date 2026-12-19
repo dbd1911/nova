@@ -111,6 +111,7 @@ class ContinuousListener:
         return max(base * self.barge_in_ratio, self.noise * 4, 0.015)
 
     def _start_speech(self, barged: bool):
+        self.speech_started_at = time.time() - len(self.pre) * FRAME_MS / 1000
         self.in_speech = True
         self.barged = barged
         self.buf = list(self.pre)
@@ -162,11 +163,12 @@ class ContinuousListener:
             audio = np.concatenate(self.buf).astype(np.float32) / 32768.0
             long_enough = self.voiced_time >= self.min_speech_seconds
             barged = self.barged
+            started = getattr(self, "speech_started_at", time.time() - len(self.buf) * FRAME_MS / 1000)
             self._reset_state()
             if self.on_speech:
                 self.on_speech(False)
             if long_enough:
-                self.on_utterance(audio, {"barge_in": barged})
+                self.on_utterance(audio, {"barge_in": barged, "start": started, "end": time.time()})
 
     def _run(self):
         try:
@@ -306,6 +308,8 @@ class Speaker:
         self.last_text_at = 0.0
         self._playing = False
         self._play_end = 0.0
+        self._out_latency = 0.15                          # updated from the real output stream
+        self._spoken: collections.deque = collections.deque(maxlen=30)   # (start, end, text)
         self._t = threading.Thread(target=self._run, daemon=True, name="tts")
         self._t.start()
 
@@ -313,9 +317,18 @@ class Speaker:
         """True while speaking (and briefly after) so the mic doesn't transcribe our own voice."""
         return self._speaking or not self._q.empty() or (time.time() - self._last_end) < tail
 
-    def playing(self, tail: float = 0.3) -> bool:
-        """True only while audio is actually coming out of the speakers (plus a short echo tail)."""
+    def playing(self, tail: Optional[float] = None) -> bool:
+        """True while audio is coming out of the speakers, plus the device's output delay and room echo."""
+        if tail is None:
+            tail = 0.35 + self._out_latency
         return self._playing or (time.time() - self._play_end) < tail
+
+    def spoke_during(self, start: float, end: float, pad: float = 0.8) -> str:
+        """The text Nova was saying at any point in [start, end] (padded for delay and echo)."""
+        hits = [t for (s0, s1, t) in self._spoken if s0 - pad <= end and s1 + pad + self._out_latency >= start]
+        if self._speaking and self.last_text_at <= end + pad:
+            hits.append(self.last_text)
+        return " ".join(hits)
 
     def say(self, text: str):
         if self.enabled and text.strip():
@@ -390,6 +403,11 @@ class Speaker:
             # synthesize the next sentence while this one plays
             fut = self._pool.submit(self._synth, sentences[i + 1]) if i + 1 < len(sentences) else None
             sd.play(audio, self.SR)
+            try:
+                lat = sd.get_stream().latency
+                self._out_latency = float(lat if not isinstance(lat, (tuple, list)) else lat[-1])
+            except Exception:
+                pass
             self._playing = True
             try:
                 while True:
@@ -463,5 +481,6 @@ class Speaker:
                 print(f"[tts] error: {e}")
             self._speaking = False
             self._last_end = time.time()
+            self._spoken.append((self.last_text_at, self._last_end, text))
             if self.on_done:
                 self.on_done()

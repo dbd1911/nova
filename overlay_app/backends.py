@@ -54,7 +54,8 @@ def system_prompt(width: int, height: int) -> str:
         "You are Nova, a voice-controlled assistant operating the user's own Windows PC. The user speaks requests and "
         "you carry them out with the mouse and keyboard. Requests arrive one after another in the same "
         "conversation; treat each new request as the current task. "
-        f"Screenshots show the primary monitor at {width}x{height}; the assistant overlay is hidden from them. "
+        f"Screenshots show the primary monitor at {width}x{height}. A small \"Listening\"/\"Working\" pill near the top "
+        "of the screen (it may show as a dark box) is your own status indicator: ignore it. "
         "Work quickly: batch several actions in one turn when you're confident of the result, and don't take "
         f"extra screenshots you don't need.\n\n{SPOKEN_STYLE}\n{RULES}"
     )
@@ -282,7 +283,9 @@ class ClaudeBackend(_Interruptible):
             return None
         for u in ups:
             self.log("user", f"(added) {u}")
-        return {"type": "text", "text": "The user just said, while you were working: " + " / ".join(ups)}
+        return {"type": "text", "text": "The user interrupted while you were working and said: \"" + " / ".join(ups)
+                + "\". This is their latest instruction: it may add to, correct or replace what you were doing. "
+                "Follow it, and don't redo steps that are already done."}
 
     # -- the loop
     def run(self, user_text: str, stop: threading.Event) -> str:
@@ -476,7 +479,7 @@ class OllamaBackend(_Interruptible):
             if ups:
                 for u in ups:
                     self.log("user", f"(added) {u}")
-                turn.append({"role": "user", "content": "The user just said, while you were working: " + " / ".join(ups)})
+                turn.append({"role": "user", "content": "The user interrupted and said: \"" + " / ".join(ups) + "\". Follow this latest instruction; it may correct what you were doing."})
             self.status("thinking", "Thinking…")
             obs = {"role": "user", "content": f"Task: {user_text}\nHere is the current screen. Reply with the JSON object.",
                    "images": [frame.b64]}

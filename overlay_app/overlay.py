@@ -4,8 +4,8 @@ from __future__ import annotations
 import math
 import time
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen, QRadialGradient
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QMenu, QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget,
@@ -290,33 +290,36 @@ class Overlay(QWidget):
 
 
 
-ORB_COLORS = {
-    "off": "#6b7280", "idle": "#6b7280", "listening": "#22c55e", "hearing": "#ef4444", "transcribing": "#f59e0b",
-    "thinking": "#a855f7", "acting": "#3b82f6", "speaking": "#06b6d4", "error": "#dc2626",
-}
+ORB_COLORS = {"off": "#6b7280", "listening": "#22c55e", "working": "#3b82f6"}
+ORB_LABELS = {"off": "Off", "listening": "Listening", "working": "Working"}
+WORKING_STATES = {"transcribing", "thinking", "acting", "speaking"}
 
 
 class Orb(QWidget):
-    """A small glowing dot at the top of the screen. Its colour shows what the assistant is doing."""
+    """A small pill at the top of the screen: a glowing dot plus "Listening", "Working" or "Off"."""
     clicked = Signal()
     menu_requested = Signal(QPoint)
     moved = Signal(int, int)
 
-    SIZE = 56
+    W, H = 124, 30
+    SIZE = 30  # kept for callers that size things off the orb
 
     def __init__(self, cfg: dict):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.cfg = cfg
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setFixedSize(self.SIZE, self.SIZE)
+        self.setFixedSize(self.W, self.H)
         self.setWindowTitle("Nova")
         self.setCursor(Qt.PointingHandCursor)
-        self.state = "idle"
-        self.text = "Ready"
+        self.mode = "off"            # what's shown
+        self._want = "off"           # what the latest status asks for
+        self.label = ORB_LABELS["off"]
+        self.error = False
         self.listening = False
         self.level = 0.0
         self._smooth = 0.0
+        self._glow = 0.0             # eased glow strength, so changes fade instead of flash
         self._t0 = time.time()
         self._press: QPoint | None = None
         self._dragging = False
@@ -324,9 +327,13 @@ class Orb(QWidget):
         self._agent_hidden = False
         self.user_hidden = False
         self.capture_excluded = False
+        # Going back to "Listening" waits a moment, so brief gaps between steps don't flicker.
+        self._settle = QTimer(self)
+        self._settle.setSingleShot(True)
+        self._settle.timeout.connect(self._apply_want)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update)
-        self.timer.start(33)
+        self.timer.start(50)
 
     @property
     def hwnd(self) -> int:
@@ -336,11 +343,15 @@ class Orb(QWidget):
 
     def place(self):
         o = self.cfg["overlay"]
-        if o.get("orb_x") is not None and o.get("orb_y") is not None:
-            self.move(int(o["orb_x"]), int(o["orb_y"]))
-            return
         geo = QGuiApplication.primaryScreen().availableGeometry()
-        self.move(geo.center().x() - self.width() // 2, geo.top() + 2)
+        if o.get("orb_x") is not None and o.get("orb_y") is not None:
+            x, y = int(o["orb_x"]), int(o["orb_y"])
+            # keep it on screen if the saved spot came from the older, smaller orb or another monitor
+            x = max(geo.left(), min(x, geo.right() - self.width()))
+            y = max(geo.top(), min(y, geo.bottom() - self.height()))
+            self.move(x, y)
+            return
+        self.move(geo.center().x() - self.width() // 2, geo.top() + 4)
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -366,68 +377,91 @@ class Orb(QWidget):
                 self.show()
 
     # ---- state from the controller
+    @staticmethod
+    def mode_for(state: str, listening: bool) -> str:
+        if state in WORKING_STATES:
+            return "working"
+        if state in ("listening", "hearing"):
+            return "listening"
+        return "listening" if listening else "off"
+
     def set_status(self, state: str, text: str):
-        self.state, self.text = state, text
         self.setToolTip(text)
+        if state == "error":
+            self.error = True
+            self.label = "Error"
+            return
+        self.error = False
+        self._want = self.mode_for(state, self.listening)
+        if self._want == "working":
+            self._settle.stop()
+            self._apply_want()
+        elif self.mode == "working":
+            if not self._settle.isActive():
+                self._settle.start(900)
+        else:
+            self._apply_want()
+
+    def _apply_want(self):
+        self.mode = self._want
+        if not self.error:
+            self.label = ORB_LABELS[self.mode]
 
     def set_listening(self, on: bool):
         self.listening = on
         if not on:
             self.level = 0.0
+        if self.mode != "working":
+            self._want = "listening" if on else "off"
+            self._apply_want()
 
     def set_level(self, level: float):
         self.level = level
 
     # ---- drawing
-    def _look(self) -> tuple[QColor, float]:
-        """Colour and glow strength (0..1) for the current moment."""
+    def _target_glow(self) -> float:
+        if self.mode == "off":
+            return 0.0
+        if self.mode == "listening":
+            return 0.45 + 0.4 * min(1.0, self._smooth * 1.5)   # brightens gently while you talk
         t = time.time() - self._t0
-        breathe = 0.5 + 0.5 * math.sin(t * 2.2)
-        fast = 0.5 + 0.5 * math.sin(t * 5.0)
-        st = self.state
-        if st in ("idle", "off") or (st == "listening" and not self.listening):
-            return QColor(ORB_COLORS["off"]), 0.0
-        if st == "listening":
-            return QColor(ORB_COLORS["listening"]), 0.25 + 0.2 * breathe + 0.5 * self._smooth
-        if st == "hearing":
-            return QColor(ORB_COLORS["hearing"]), 0.55 + 0.45 * self._smooth
-        if st in ("thinking", "transcribing"):
-            return QColor(ORB_COLORS[st]), 0.45 + 0.4 * fast
-        if st == "acting":
-            return QColor(ORB_COLORS["acting"]), 0.55 + 0.35 * fast
-        if st == "speaking":
-            return QColor(ORB_COLORS["speaking"]), 0.45 + 0.35 * breathe
-        return QColor(ORB_COLORS.get(st, ORB_COLORS["error"])), 0.6
+        return 0.5 + 0.25 * math.sin(t * 2 * math.pi / 2.4)    # slow breathe while working
 
     def paintEvent(self, _):
-        self._smooth = 0.7 * self._smooth + 0.3 * self.level
-        color, glow = self._look()
+        self._smooth = 0.85 * self._smooth + 0.15 * self.level
+        self._glow += (self._target_glow() - self._glow) * 0.2
+        color = QColor(ORB_COLORS[self.mode])
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        c = QPointF(self.width() / 2, self.height() / 2)
-        if glow > 0:
-            g = QRadialGradient(c, self.SIZE / 2)
-            def a(x):
+        # pill
+        p.setPen(QPen(QColor(255, 255, 255, 45), 1))
+        p.setBrush(QColor(18, 20, 26, 225))
+        p.drawRoundedRect(0.5, 0.5, self.W - 1, self.H - 1, self.H / 2, self.H / 2)
+        # dot with a soft halo
+        c = QPointF(self.H / 2, self.H / 2)
+        if self._glow > 0.02:
+            g = QRadialGradient(c, 13)
+            for stop, k in ((0.0, 0.9), (0.45, 0.45), (1.0, 0.0)):
                 q = QColor(color)
-                q.setAlphaF(max(0.0, min(1.0, x)))
-                return q
-            g.setColorAt(0.0, a(1.0 * glow))
-            g.setColorAt(0.3, a(0.85 * glow))
-            g.setColorAt(0.6, a(0.35 * glow))
-            g.setColorAt(1.0, a(0.0))
+                q.setAlphaF(max(0.0, min(1.0, k * self._glow)))
+                g.setColorAt(stop, q)
             p.setPen(Qt.NoPen)
             p.setBrush(g)
-            p.drawEllipse(c, self.SIZE / 2, self.SIZE / 2)
+            p.drawEllipse(c, 13, 13)
         core = QColor(color)
-        if glow == 0:
-            core.setAlpha(150)
-        p.setBrush(core)
-        p.setPen(QPen(QColor(255, 255, 255, 220) if glow > 0 else QColor(30, 30, 30, 120), 1.5))
-        p.drawEllipse(c, 10, 10)
-        hi = QColor(255, 255, 255, 140 if glow > 0 else 60)
+        if self.mode == "off":
+            core.setAlpha(170)
         p.setPen(Qt.NoPen)
-        p.setBrush(hi)
-        p.drawEllipse(QPointF(c.x() - 3, c.y() - 3), 2.5, 2.5)
+        p.setBrush(core)
+        p.drawEllipse(c, 5.5, 5.5)
+        # label
+        p.setPen(QColor("#fca5a5") if self.error else QColor(235, 238, 245, 235 if self.mode != "off" else 170))
+        f = p.font()
+        f.setFamily("Segoe UI")
+        f.setPointSizeF(9.5)
+        f.setWeight(QFont.DemiBold)
+        p.setFont(f)
+        p.drawText(QRectF(self.H - 2, 0, self.W - self.H - 6, self.H), Qt.AlignVCenter | Qt.AlignLeft, self.label)
 
     # ---- mouse: click opens the panel, right-click shows a menu, drag moves it
     def mousePressEvent(self, e):
@@ -484,8 +518,8 @@ class SettingsDialog(QDialog):
                 "<b>Welcome to Nova.</b> One step before you start: paste your Anthropic API key below "
                 "(get one at <a href='https://console.anthropic.com/'>console.anthropic.com</a>) and click Save."
                 "<br><br>Prefer to run fully offline? Set <b>Backend</b> to <i>ollama</i> instead."
-                "<br><br>After that, press <b>Ctrl+Alt+Space</b> and just talk. The orb at the top of your screen "
-                "glows while Nova listens and works. Right-click it any time for this window.")
+                "<br><br>After that, press <b>Ctrl+Alt+Space</b> and just talk. The pill at the top of your screen "
+                "shows when Nova is listening or working. Right-click it any time for this window.")
             hi.setWordWrap(True)
             hi.setOpenExternalLinks(True)
             hi.setFixedWidth(500)
