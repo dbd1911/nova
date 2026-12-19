@@ -516,7 +516,8 @@ def orb_menu(parent_cb: dict, listening: bool, pos: QPoint, hotkeys: dict):
 class SettingsDialog(QDialog):
     def __init__(self, cfg: dict, parent=None, welcome: bool = False):
         super().__init__(parent, Qt.WindowStaysOnTopHint | Qt.Dialog)
-        self.setWindowTitle("Welcome to Nova" if welcome else "Nova settings")
+        from . import __version__
+        self.setWindowTitle("Welcome to Nova" if welcome else f"Nova {__version__} settings")
         self.cfg = cfg
         outer = QVBoxLayout(self)
         f = QFormLayout()

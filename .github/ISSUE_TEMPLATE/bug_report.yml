@@ -1,0 +1,51 @@
+name: Bug report
+description: Something isn't working as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you say or do, what did Nova do, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Turn the mic on
+        2. Say "..."
+        3. ...
+  - type: input
+    id: version
+    attributes:
+      label: Nova version
+      description: Shown in the Settings window title, e.g. "Nova 1.0.0 settings"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Backend
+      options: [Claude, Ollama]
+    validations:
+      required: true
+  - type: dropdown
+    id: audio
+    attributes:
+      label: Audio setup
+      options: [Speakers, Headphones]
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Paste the relevant part of logs\overlay.log. Remove anything private.
+      render: text

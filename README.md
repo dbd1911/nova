@@ -1,5 +1,11 @@
 # Nova
 
+[![Tests](https://github.com/dbd1911/nova/actions/workflows/tests.yml/badge.svg)](https://github.com/dbd1911/nova/actions/workflows/tests.yml)
+![Version](https://img.shields.io/badge/version-1.0.0-2563eb)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
+![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-3776AB)
+[![License: MIT](https://img.shields.io/badge/license-MIT-22c55e)](LICENSE)
+
 **Talk to your PC and it does what you ask.** Nova is a voice assistant for Windows that lives in a small status pill at the top of your screen. You speak a request ("open Word and write a letter to Nelson about Tuesday's meeting", "draft a reply to the last email in Gmail"), and an AI model carries it out with your mouse and keyboard while you watch.
 
 ![Nova's status pill: Off, Listening, Working](docs/status-pill.png)
@@ -18,7 +24,7 @@
 ## Requirements
 
 - **Windows 10 (version 2004 or later) or Windows 11**
-- **Python 3.10–3.13** from [python.org](https://www.python.org/downloads/)
+- **Python 3.11 or 3.12** from [python.org](https://www.python.org/downloads/). These are the versions tested; 3.10 and 3.13 may work.
 - **A microphone.** Speakers are fine. Headphones are needed only if you turn on talking over Nova.
 - **One of these:**
   - An **Anthropic API key** from [console.anthropic.com](https://console.anthropic.com/). Recommended: much more accurate. You pay Anthropic for your own usage.
@@ -26,7 +32,7 @@
 
 ## Install
 
-1. Download this repo: **Code → Download ZIP** (then unzip it), or `git clone` it.
+1. Download the latest version from **[Releases](https://github.com/dbd1911/nova/releases/latest)** (Source code .zip) and unzip it. You can also `git clone` the repo.
 2. Double-click **`setup.bat`**. If Windows shows "Windows protected your PC", click **More info → Run anyway**. That's normal for scripts downloaded from the internet. Setup creates a private Python environment in `.venv`, installs the packages and downloads the speech model, which takes a few minutes the first time. If anything fails, it stops and says what to do. If you have Ollama, it also offers to download a local model; that's optional.
 3. Double-click **`run.bat`**. The status pill appears at the top of your screen, and a **Welcome to Nova** window asks for your Anthropic API key. Paste it and click **Save**. To skip this step, set the `ANTHROPIC_API_KEY` environment variable instead.
 4. Press **Ctrl+Alt+M** to turn the mic on, and start talking. The first time the mic turns on, Windows may ask whether Python can use your microphone; allow it.
@@ -121,11 +127,16 @@ panel text box ─────────────────────�
 - **A hotkey does nothing:** the log says if another app already owns it. Pick a different one in `config.json`.
 - **"Ollama model isn't pulled":** run `ollama pull qwen2.5vl:7b`, or choose your own vision model in Settings.
 
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and how to run the tests, and [CHANGELOG.md](CHANGELOG.md) for what's changed. Please report security problems privately, as described in [SECURITY.md](SECURITY.md).
+
 ## Notes
 
 - Windows only for now. It uses Windows-specific APIs for hotkeys, screen capture exclusion and voices.
 - The natural voice uses Microsoft Edge's online read-aloud service through the [`edge-tts`](https://github.com/rany2/edge-tts) package. It's not an official API and could change.
-- This is a personal project shared as-is. Issues and pull requests are welcome.
+- Dependencies are pinned to versions tested together (`requirements.txt`). Automated tests run on Windows for every change.
+- This is an independent project. It isn't affiliated with or endorsed by Anthropic, Microsoft or Ollama; their names are used only to say what Nova works with.
 
 ## License
 

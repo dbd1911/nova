@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest an idea for Nova
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like Nova to do?
+      description: Describe the situation and what you wish happened.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why does it matter to you?
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Anything you've tried or considered instead?

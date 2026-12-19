@@ -12,3 +12,6 @@ Thumbs.db
 .DS_Store
 .vscode/
 .idea/
+
+# Test runs
+.pytest_cache/

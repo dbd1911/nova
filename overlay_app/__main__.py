@@ -10,7 +10,7 @@ import threading
 import time
 import traceback
 
-from . import winutil
+from . import __version__, winutil
 
 winutil.enable_dpi_awareness()  # before Qt and before any screen measurement
 
@@ -284,7 +284,8 @@ class Controller:
         else:
             self.backend = ClaudeBackend(cfg, anthropic_key(cfg), computer, emit_log, emit_status)
         label = f"{cfg['backend']}: {cfg['ollama']['model'] if use_ollama else cfg['claude']['model']}"
-        self.bridge.log.emit("info", f"Backend {label}")
+        log.info("Nova %s, backend %s", __version__, label)
+        self.bridge.log.emit("info", f"Nova {__version__} · {label}")
 
     def _warm_up(self, startup: bool = False):
         if isinstance(self.backend, OllamaBackend):
@@ -649,6 +650,8 @@ def main():
     logging.basicConfig(filename=LOG_DIR / "overlay.log", level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     app = QApplication(sys.argv)
+    app.setApplicationName("Nova")
+    app.setApplicationVersion(__version__)
     app.setQuitOnLastWindowClosed(False)
     Controller(app)
     sys.exit(app.exec())
