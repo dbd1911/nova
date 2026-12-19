@@ -283,6 +283,13 @@ class Overlay(QWidget):
         sb = self.log_view.verticalScrollBar()
         sb.setValue(sb.maximum())
 
+    def update_hotkey_labels(self, cfg: dict):
+        hk = cfg["hotkeys"]
+        self.mic.setToolTip(f"Microphone on/off ({pretty_hotkey(hk['talk'])})")
+        self.stop_btn.setToolTip(f"Stop the current task and clear the queue ({pretty_hotkey(hk['stop'])})")
+        self.min_btn.setToolTip(f"Hide this panel ({pretty_hotkey(hk['toggle_overlay'])})")
+        self.input.setPlaceholderText(f"Type a request, or press {pretty_hotkey(hk['talk'])} to turn the mic on")
+
     def toggle_visible(self):
         self._agent_hidden = False
         self.user_hidden = not self.user_hidden
@@ -496,7 +503,7 @@ def orb_menu(parent_cb: dict, listening: bool, pos: QPoint, hotkeys: dict):
     m = QMenu()
     m.setStyleSheet("QMenu { font-family: 'Segoe UI'; font-size: 10pt; }")
     m.addAction("Show panel", parent_cb["panel"])
-    m.addAction(("Stop listening" if listening else "Start listening") + f"\t{pretty_hotkey(hotkeys['talk'])}",
+    m.addAction(("Turn mic off" if listening else "Turn mic on") + f"\t{pretty_hotkey(hotkeys['talk'])}",
                 parent_cb["listen"])
     m.addAction(f"Stop task\t{pretty_hotkey(hotkeys['stop'])}", parent_cb["stop"])
     m.addAction("New conversation", parent_cb["new"])
@@ -518,7 +525,7 @@ class SettingsDialog(QDialog):
                 "<b>Welcome to Nova.</b> One step before you start: paste your Anthropic API key below "
                 "(get one at <a href='https://console.anthropic.com/'>console.anthropic.com</a>) and click Save."
                 "<br><br>Prefer to run fully offline? Set <b>Backend</b> to <i>ollama</i> instead."
-                "<br><br>After that, press <b>Ctrl+Alt+Space</b> and just talk. The pill at the top of your screen "
+                f"<br><br>After that, press <b>{pretty_hotkey(cfg['hotkeys']['talk'])}</b> to turn the mic on and just talk. The pill at the top of your screen "
                 "shows when Nova is listening or working. Right-click it any time for this window.")
             hi.setWordWrap(True)
             hi.setOpenExternalLinks(True)
@@ -574,6 +581,11 @@ class SettingsDialog(QDialog):
         self.listen_start = QCheckBox("Start listening when the app opens")
         self.listen_start.setChecked(bool(cfg["voice"].get("listen_on_start", False)))
         f.addRow("", self.listen_start)
+        self.barge = QCheckBox("Let me talk over Nova to interrupt it (use headphones)")
+        self.barge.setToolTip("Off: the mic pauses while Nova speaks, so it never hears itself. "
+                              "On: the mic stays live, which only works well with headphones.")
+        self.barge.setChecked(bool(cfg["voice"].get("barge_in", False)))
+        f.addRow("", self.barge)
         self.wake = QLineEdit(cfg["voice"].get("wake_word", ""))
         self.wake.setPlaceholderText("Empty = everything you say is a request")
         f.addRow("Wake word (optional)", self.wake)
@@ -636,6 +648,7 @@ class SettingsDialog(QDialog):
         c["voice"]["compute_type"] = "float16" if c["voice"]["device"] == "cuda" else "int8"
         c["voice"]["listen_on_start"] = self.listen_start.isChecked()
         c["voice"]["wake_word"] = self.wake.text().strip()
+        c["voice"]["barge_in"] = self.barge.isChecked()
         c["voice"]["silence_seconds"] = round(self.silence.value(), 2)
         c["voice"]["tts_enabled"] = self.tts.isChecked()
         c["voice"]["tts_rate"] = self.rate.value()

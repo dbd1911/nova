@@ -47,11 +47,15 @@ def parse_hotkey(spec: str) -> tuple[int, int]:
 
 
 class WinHotkeys(threading.Thread):
-    def __init__(self, bindings: dict[str, Callable[[], None]], on_error: Callable[[str], None]):
+    """Registers each action's first free key combination, trying alternatives if one is taken."""
+
+    def __init__(self, actions: list, on_error: Callable[[str], None]):
         super().__init__(daemon=True, name="hotkeys")
-        self.bindings = bindings
+        self.actions = actions           # [(name, [spec, fallback, ...], callback)]
         self.on_error = on_error
         self.tid = 0
+        self.chosen: dict[str, str] = {}
+        self.ready = threading.Event()
 
     def run(self):
         from ctypes import wintypes
@@ -61,16 +65,22 @@ class WinHotkeys(threading.Thread):
         user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
         self.tid = kernel32.GetCurrentThreadId()
         callbacks = {}
-        for i, (spec, cb) in enumerate(self.bindings.items(), start=1):
-            try:
-                mods, vk = parse_hotkey(spec)
-            except ValueError as e:
-                self.on_error(str(e))
-                continue
-            if user32.RegisterHotKey(None, i, mods | MOD_NOREPEAT, vk):
-                callbacks[i] = cb
-            else:
-                self.on_error(f"Hotkey {spec} is already taken by another app. Change it in config.json.")
+        hid = 0
+        for name, specs, cb in self.actions:
+            for spec in specs:
+                try:
+                    mods, vk = parse_hotkey(spec)
+                except ValueError as e:
+                    self.on_error(str(e))
+                    continue
+                hid += 1
+                if user32.RegisterHotKey(None, hid, mods | MOD_NOREPEAT, vk):
+                    callbacks[hid] = cb
+                    self.chosen[name] = spec
+                    break
+            if name not in self.chosen:
+                self.on_error(f"No free hotkey for {name}: {', '.join(specs)} are all taken by other apps.")
+        self.ready.set()
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             if msg.message == WM_HOTKEY and msg.wParam in callbacks:
@@ -86,17 +96,20 @@ class WinHotkeys(threading.Thread):
             ctypes.windll.user32.PostThreadMessageW(self.tid, WM_QUIT, 0, 0)
 
 
-def start_hotkeys(bindings: dict[str, Callable[[], None]], on_error: Callable[[str], None]):
+def start_hotkeys(actions: list, on_error: Callable[[str], None]):
+    """actions: [(name, [preferred spec, fallbacks...], callback)]. Returns (handle, {name: spec used})."""
     if sys.platform == "win32":
-        hk = WinHotkeys(bindings, on_error)
+        hk = WinHotkeys(actions, on_error)
         hk.start()
-        return hk
+        hk.ready.wait(2.0)
+        return hk, dict(hk.chosen)
     try:
         from pynput import keyboard
-        hk = keyboard.GlobalHotKeys(bindings)
+        chosen = {name: specs[0] for name, specs, _ in actions}
+        hk = keyboard.GlobalHotKeys({specs[0]: cb for _, specs, cb in actions})
         hk.daemon = True
         hk.start()
-        return hk
+        return hk, chosen
     except Exception as e:
         on_error(f"Global hotkeys unavailable: {e}")
-        return None
+        return None, {}

@@ -10,7 +10,16 @@ APP_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = APP_DIR / "config.json"
 LOG_DIR = APP_DIR / "logs"
 
+CONFIG_VERSION = 2
+
+HOTKEY_FALLBACKS = {
+    "talk": ["<ctrl>+<alt>+m", "<ctrl>+<alt>+n", "<ctrl>+<shift>+m", "<ctrl>+<alt>+f9"],
+    "stop": ["<ctrl>+<alt>+x", "<ctrl>+<shift>+x", "<ctrl>+<alt>+f10"],
+    "toggle_overlay": ["<ctrl>+<alt>+o", "<ctrl>+<shift>+o", "<ctrl>+<alt>+f11"],
+}
+
 DEFAULTS: dict = {
+    "config_version": CONFIG_VERSION,
     # "claude" or "ollama"
     "backend": "claude",
     "claude": {
@@ -59,10 +68,10 @@ DEFAULTS: dict = {
         "silence_seconds": 0.8,       # pause that ends a request
         "max_record_seconds": 30,
         "vad_aggressiveness": 2,      # 0-3, higher ignores more background noise
-        "barge_in": True,             # talk over the assistant to cut it off
+        "barge_in": False,            # keep listening while Nova talks so you can talk over it (headphones only)
         "barge_in_ratio": 1.8,        # how much louder than its own echo you must be; raise if it cuts itself off
         "acknowledge": True,          # say "On it" as soon as a request is heard
-        "mute_while_speaking": True,  # only used when barge_in is off
+        "mute_while_speaking": True,  # pause the mic while Nova talks, so it never hears itself
         "vocabulary": "Nova, Claude, Chrome, Edge, Gmail, Google, Word, Excel, Outlook, Notepad, Spotify, YouTube, "
                       "File Explorer, desktop, Downloads, Documents, tab, window, email, draft.",
         "ignore_fillers": True,       # don't treat a lone "okay"/"um" as a request
@@ -75,7 +84,9 @@ DEFAULTS: dict = {
         "tts_voice": "",          # part of a Windows voice name, e.g. "Zira"; empty = default
     },
     "hotkeys": {
-        "talk": "<ctrl>+<alt>+<space>",   # turns always-on listening on/off
+        # Turns the microphone on/off. (Ctrl+Alt+Space belongs to the Claude desktop app.)
+        # If a combination is taken by another app, Nova tries the next free one in HOTKEY_FALLBACKS.
+        "talk": "<ctrl>+<alt>+m",
         "stop": "<ctrl>+<alt>+x",
         "toggle_overlay": "<ctrl>+<alt>+o",
     },
@@ -103,18 +114,36 @@ def _merge(base: dict, override: dict) -> dict:
     return out
 
 
+def _migrate(data: dict) -> dict:
+    """Older versions saved every setting, defaults included; move old defaults to the new ones."""
+    if data.get("config_version", 1) < 2:
+        hk = data.get("hotkeys", {})
+        if hk.get("talk") == "<ctrl>+<alt>+<space>":   # clashes with the Claude desktop app
+            hk["talk"] = DEFAULTS["hotkeys"]["talk"]
+        v = data.get("voice", {})
+        if v.get("barge_in") is True:                  # old default; caused Nova to hear itself
+            v["barge_in"] = False
+        data["config_version"] = CONFIG_VERSION
+    return data
+
+
 def load_config() -> dict:
     data = {}
     if CONFIG_PATH.exists():
         try:
-            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            old = raw.get("config_version", 1)
+            data = _migrate(raw)
+            if old < CONFIG_VERSION:
+                data["_migrated"] = True
         except Exception as e:  # keep running with defaults on a broken file
             print(f"[config] could not read {CONFIG_PATH}: {e}")
     return _merge(DEFAULTS, data)
 
 
 def save_config(cfg: dict) -> None:
-    CONFIG_PATH.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    out = {k: v for k, v in cfg.items() if not k.startswith("_")}
+    CONFIG_PATH.write_text(json.dumps(out, indent=2), encoding="utf-8")
 
 
 def anthropic_key(cfg: dict) -> str:

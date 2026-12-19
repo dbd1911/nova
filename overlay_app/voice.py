@@ -123,10 +123,11 @@ class ContinuousListener:
             self.on_barge_in()
 
     def feed(self, frame: np.ndarray):
-        if self.is_muted():
-            if self.in_speech and self.on_speech:
-                self.on_speech(False)
-            self._reset_state()
+        # While Nova is talking, nothing new is picked up. If you were already mid-sentence when it
+        # started (say, a quick "On it"), your sentence keeps recording so it isn't cut in half.
+        if self.is_muted() and not self.in_speech:
+            self.pre.clear()
+            self.window.clear()
             if self.on_level:
                 self.on_level(0.0)
             return
@@ -313,8 +314,11 @@ class Speaker:
         self._t = threading.Thread(target=self._run, daemon=True, name="tts")
         self._t.start()
 
-    def busy(self, tail: float = 0.4) -> bool:
-        """True while speaking (and briefly after) so the mic doesn't transcribe our own voice."""
+    def busy(self, tail: Optional[float] = None) -> bool:
+        """True while speaking, and until the sound has left the speakers and the room, so the mic
+        doesn't pick up Nova's own voice."""
+        if tail is None:
+            tail = 0.5 + self._out_latency
         return self._speaking or not self._q.empty() or (time.time() - self._last_end) < tail
 
     def playing(self, tail: Optional[float] = None) -> bool:

@@ -10,7 +10,7 @@
 
 - **Always-on listening.** Turn the mic on once and just talk. A pause ends each request, and requests run back to back.
 - **Acts first, talks little.** It says "On it" once, does everything you asked, then tells you it's done in a few words. It only explains things when you ask.
-- **Interrupt any time.** Talk over it to cut it off and correct it ("no, the other one"), or say "stop".
+- **Correct it as it works.** Say "no, the other one" while it's working and it adjusts. Say "stop" to cancel. The mic pauses while Nova speaks, so it never hears itself.
 - **Natural voice.** Replies use Microsoft's neural voices, with built-in Windows voices as an offline fallback.
 - **Your choice of brain.** Claude (via the Anthropic API, using Claude's computer-use toolset) or a local vision model through Ollama.
 - **Local speech recognition.** Your voice is transcribed on your own machine with faster-whisper.
@@ -19,7 +19,7 @@
 
 - **Windows 10 (version 2004 or later) or Windows 11**
 - **Python 3.10–3.13** from [python.org](https://www.python.org/downloads/)
-- **A microphone.** Headphones work best if you want to talk over it.
+- **A microphone.** Speakers are fine. Headphones are needed only if you turn on talking over Nova.
 - **One of these:**
   - An **Anthropic API key** from [console.anthropic.com](https://console.anthropic.com/). Recommended: much more accurate. You pay Anthropic for your own usage.
   - **[Ollama](https://ollama.com/)** with a vision model such as `qwen2.5vl:7b`. Free and fully local, but slower and makes more mistakes.
@@ -29,7 +29,7 @@
 1. Download this repo: **Code → Download ZIP** (then unzip it), or `git clone` it.
 2. Double-click **`setup.bat`**. If Windows shows "Windows protected your PC", click **More info → Run anyway**. That's normal for scripts downloaded from the internet. Setup creates a private Python environment in `.venv`, installs the packages and downloads the speech model, which takes a few minutes the first time. If anything fails, it stops and says what to do. If you have Ollama, it also offers to download a local model; that's optional.
 3. Double-click **`run.bat`**. The status pill appears at the top of your screen, and a **Welcome to Nova** window asks for your Anthropic API key. Paste it and click **Save**. To skip this step, set the `ANTHROPIC_API_KEY` environment variable instead.
-4. Press **Ctrl+Alt+Space** and start talking. The first time the mic turns on, Windows may ask whether Python can use your microphone; allow it.
+4. Press **Ctrl+Alt+M** to turn the mic on, and start talking. The first time the mic turns on, Windows may ask whether Python can use your microphone; allow it.
 
 If nothing appears, run **`run-debug.bat`** to see the error. Logs go to `logs\overlay.log`.
 
@@ -49,21 +49,21 @@ If nothing appears, run **`run-debug.bat`** to see the error. Logs go to `logs\o
 
 | Do this | To |
 |---|---|
-| **Ctrl+Alt+Space** or right-click → Start listening | Turn always-on listening on or off. While it's on, everything you say becomes a request. |
+| **Ctrl+Alt+M** or right-click → Turn mic on | Turn the microphone on or off. While it's on, everything you say becomes a request. |
 | Just talk | Pausing mid-sentence is fine: Nova waits for you to finish before it acts. Anything you add while it's working gets folded into the current task ("…his name is Nelson", "then open Spotify"). |
-| **Talk over it** | It stops speaking as soon as you start talking, and takes what you say as a correction or a new request. |
-| **Ctrl+Alt+Space** while it's talking | Cut the speech off silently. The mic stays on. |
 | Say **"stop"** / **"cancel"** | Stop the current task and clear the queue. |
 | Say **"stop listening"** | Turn the mic off. |
 | Say **"new conversation"** | Clear Nova's memory of the conversation. |
-| **Ctrl+Alt+X** | **Kill switch:** stops the task, clears the queue and stops speech at once. |
+| **Ctrl+Alt+X** | **Kill switch:** stops the task, clears the queue and stops Nova talking at once. |
 | Slam the mouse into the **top-left corner** | Backup kill switch. |
 | **Ctrl+Alt+O** | Open or close the panel. |
 | Type in the panel's text box | Give a request without speaking. Enter sends it; focus goes back to the app you were in. |
 
 **Wake word (optional):** set one in Settings, such as `nova`. Then only speech that starts with it ("Nova, open Spotify") becomes a request. That's useful if there's a TV, music or other people in the room. When Nova asks you a question, you can answer without the wake word.
 
-**Talking over it:** while Nova speaks, the mic keeps listening, but your voice only counts once it's clearly louder than Nova's own voice coming back through your speakers. Anything the mic picks up that matches what Nova was just saying is ignored, so it never answers itself. This always works with headphones. With loud speakers right next to the mic, turn them down or lower `voice.barge_in_ratio` (default 1.8).
+**Hotkeys:** Ctrl+Alt+M (mic), Ctrl+Alt+X (stop) and Ctrl+Alt+O (panel) are the defaults. If another app already uses one, Nova automatically picks a free alternative (for example Ctrl+Alt+N for the mic) and says which in the panel's log. Ctrl+Alt+Space isn't used because the Claude desktop app owns it.
+
+**While Nova is talking** the mic is paused, so it never hears itself and never interrupts itself. Its replies are short: a quick "On it" when it starts and a few words when it's done. Press Ctrl+Alt+X to silence it. If you use headphones and want to be able to talk over it, turn on **"Let me talk over Nova"** in Settings.
 
 ## Configuration
 
@@ -114,8 +114,8 @@ panel text box ─────────────────────�
 - **Clicks land in the wrong place:** Nova works in physical pixels. On multi-monitor setups with different scaling, set `screen.monitor` to the one you want controlled.
 - **It can't click or type in some apps:** Windows blocks input into apps running as Administrator. Run `run.bat` as Administrator to control those.
 - **Robotic voice:** set Voice engine to *natural* in Settings. Natural voices need internet; offline, Nova falls back to Windows voices.
-- **Talking over it doesn't stop it:** your speakers are as loud at the mic as you are. Use headphones, turn the speakers down, or lower `voice.barge_in_ratio` to about 1.4.
-- **It cuts itself off:** raise `voice.barge_in_ratio`.
+- **The mic hotkey opens something else:** another app owns that combination. Nova normally switches to a free one by itself (check the panel's log); you can also set `hotkeys.talk` in `config.json`.
+- **With "Let me talk over Nova" on, it cuts itself off:** that setting needs headphones. Turn it off, or raise `voice.barge_in_ratio`.
 - **It hears things you didn't say:** set a wake word, or raise `voice.vad_aggressiveness`.
 - **It cuts you off mid-sentence:** raise "Pause that ends a request" in Settings.
 - **A hotkey does nothing:** the log says if another app already owns it. Pick a different one in `config.json`.

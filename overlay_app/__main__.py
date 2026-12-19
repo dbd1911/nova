@@ -20,7 +20,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from .backends import ClaudeBackend, OllamaBackend  # noqa: E402
 from .computer import Computer, Screen, Stopped  # noqa: E402
-from .config import LOG_DIR, anthropic_key, load_config, save_config  # noqa: E402
+from .config import HOTKEY_FALLBACKS, LOG_DIR, anthropic_key, load_config, save_config  # noqa: E402
 from .hotkeys import start_hotkeys  # noqa: E402
 from PySide6.QtCore import QTimer  # noqa: E402
 
@@ -30,7 +30,7 @@ from .voice import FILLERS, ContinuousListener, Speaker, Transcriber, normalize 
 RESET_PHRASES = {"new conversation", "start over", "reset", "new chat", "clear conversation"}
 STOP_PHRASES = {"stop", "cancel", "never mind", "nevermind", "abort", "stop that", "cancel that", "halt",
                 "stop stop", "stop it"}
-ACKS = ["On it.", "Got it.", "Working on it."]
+ACKS = ["On it.", "Got it.", "Working on it.", "Sure thing.", "You got it."]
 STOCK_PHRASES = ACKS + ["Okay, starting fresh.", "Yes?", "Something went wrong."]
 SLEEP_PHRASES = {"stop listening", "go to sleep", "mic off", "pause listening", "turn off the mic",
                  "turn off listening"}
@@ -82,6 +82,7 @@ class Controller:
         b.invoke.connect(lambda job: job())
         b.status.connect(o.set_status)
         b.log.connect(o.add_log)
+        b.log.connect(lambda kind, text: log.warning(text) if kind == "error" else None)
         b.heard.connect(o.set_heard)
         b.level.connect(o.set_level)
         b.listening.connect(o.set_listening)
@@ -115,11 +116,7 @@ class Controller:
             QTimer.singleShot(800, lambda: self._report_capture(self.orb.capture_excluded))
         else:
             o.show()
-        self.hotkeys = start_hotkeys({
-            self.cfg["hotkeys"]["talk"]: self.bridge.talk.emit,
-            self.cfg["hotkeys"]["stop"]: self.bridge.stop.emit,
-            self.cfg["hotkeys"]["toggle_overlay"]: self.bridge.toggle.emit,
-        }, lambda m: self.bridge.log.emit("error", m))
+        self._start_hotkeys()
         QTimer.singleShot(900, self._first_run_check)
         threading.Thread(target=self._task_loop, daemon=True, name="tasks").start()
         threading.Thread(target=self._stt_loop, daemon=True, name="stt").start()
@@ -163,6 +160,29 @@ class Controller:
         threading.Thread(target=self.speaker.prewarm, args=(STOCK_PHRASES,), daemon=True).start()
         if was_listening:
             self.start_listening()
+
+    def _start_hotkeys(self):
+        """Register the hotkeys, falling back to the next free combination if another app owns one."""
+        hk = self.cfg["hotkeys"]
+        actions = []
+        for name, cb in (("talk", self.bridge.talk.emit), ("stop", self.bridge.stop.emit),
+                         ("toggle_overlay", self.bridge.toggle.emit)):
+            specs = [hk[name]] + [s for s in HOTKEY_FALLBACKS[name] if s != hk[name]]
+            actions.append((name, specs, cb))
+        self.hotkeys, chosen = start_hotkeys(actions, lambda msg: self.bridge.log.emit("error", msg))
+        changed = False
+        for name, spec in chosen.items():
+            if spec != hk[name]:
+                self.bridge.log.emit("info", f"{pretty_hotkey(hk[name])} is used by another app, "
+                                             f"so Nova uses {pretty_hotkey(spec)} instead.")
+                hk[name] = spec
+                changed = True
+        if chosen.get("talk"):
+            self.bridge.log.emit("info", f"Mic on/off: {pretty_hotkey(chosen['talk'])}")
+        log.info("hotkeys: %s", chosen)
+        self.overlay.update_hotkey_labels(self.cfg)
+        if changed or self.cfg.get("_migrated"):
+            save_config(self.cfg)
 
     def _before_capture(self):
         # Only the big panel is worth hiding for a screenshot. The small status pill is left alone
@@ -323,10 +343,6 @@ class Controller:
         self.refresh_status()
 
     def toggle_listening(self):
-        # While it's talking, the hotkey just cuts the speech off (and keeps listening).
-        if self.listener.running and (self.speaker._speaking or self.speaker.playing(0)):
-            self._on_barge_in()
-            return
         # Opening/closing the audio device can take a moment, so keep it off the UI thread.
         threading.Thread(target=self._toggle_listening, daemon=True).start()
 
@@ -414,6 +430,14 @@ class Controller:
                 self.bridge.talk.emit()
             return
         continuing = bool(self._pending)
+        if ww and continuing and self._starts_with_wake(n, ww):
+            # "Hey Nova…" again starts a new request: send what was collected so far first.
+            with self._pending_lock:
+                earlier = " ".join(self._pending).strip()
+                self._pending.clear()
+            if earlier:
+                self.enqueue(earlier)
+            continuing = False
         if ww and not continuing:
             words = n.split()
             wwords = ww.split()
@@ -449,6 +473,12 @@ class Controller:
     # longer if the text so far sounds unfinished ("…and", "…how...").
     UNFINISHED = re.compile(r"(\.\.\.|…|,|\b(and|but|or|so|then|to|the|a|an|that|because|with|of|for|"
                             r"um|uh|like|my|your|is|are|which|who|if|when)\s*)$", re.I)
+
+    @staticmethod
+    def _starts_with_wake(n: str, ww: str) -> bool:
+        words, wwords = n.split(), ww.split()
+        return any(words[:len(lead)] == lead
+                   for lead in (wwords, ["hey"] + wwords, ["ok"] + wwords, ["okay"] + wwords))
 
     def _add_pending(self, text: str):
         with self._pending_lock:
@@ -598,7 +628,7 @@ class Controller:
             self._warm_up()
             ready = self.cfg["backend"] == "ollama" or bool(anthropic_key(self.cfg))
             if welcome and ready:
-                hk = pretty_hotkey(self.cfg["hotkeys"]["talk"])
+                hk = pretty_hotkey(self.cfg["hotkeys"]["talk"])  # noqa: F841
                 self.bridge.log.emit("info", f"All set. Press {hk} and start talking.")
                 self.speaker.say(f"All set. Press {hk.replace('+', ' ')} and start talking.")
         threading.Thread(target=rebuild, daemon=True).start()
