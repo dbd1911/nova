@@ -283,6 +283,7 @@ class Controller:
             self.backend = OllamaBackend(cfg, computer, emit_log, emit_status)
         else:
             self.backend = ClaudeBackend(cfg, anthropic_key(cfg), computer, emit_log, emit_status)
+        self.backend.announce = self._announce
         label = f"{cfg['backend']}: {cfg['ollama']['model'] if use_ollama else cfg['claude']['model']}"
         log.info("Nova %s, backend %s", __version__, label)
         self.bridge.log.emit("info", f"Nova {__version__} · {label}")
@@ -514,22 +515,29 @@ class Controller:
         text = text.strip()
         if not text:
             return
-        ack = self.cfg["voice"].get("acknowledge", True)
         if self.busy and self.tasks.empty() and hasattr(self.backend, "add_update"):
             # The task in progress picks this up at its next step ("also…", "no, the other one").
             # No spoken reply: it's already working, and talking now would talk over the user.
             self.backend.add_update(text)
             self.bridge.log.emit("queued", f"Added to current task: {text}")
         else:
-            starting = not self._working()
-            if not starting:
+            if self._working():
                 self.bridge.log.emit("queued", f"Queued: {text}")
             self.tasks.put(text)
-            # One acknowledgement when work begins; nothing more until everything is done.
-            if ack and starting and time.time() - self._last_ack > 6:
-                self._last_ack = time.time()
-                self.speaker.say(random.choice(ACKS))
+            # Nothing is said here. Claude decides: a question gets answered directly, a task gets a short
+            # "here's what I'm doing" line when it starts acting (see _announce).
         self.refresh_status()
+
+    def _announce(self, text):
+        """Called by the backend when a request turns out to be a task and it starts acting."""
+        if not self.cfg["voice"].get("acknowledge", True):
+            return
+        if text:
+            self.bridge.log.emit("reply", text)
+            self.speaker.say(text)
+        elif time.time() - self._last_ack > 6:     # it gave no line of its own
+            self.speaker.say(random.choice(ACKS))
+        self._last_ack = time.time()
 
     def _task_loop(self):
         while True:

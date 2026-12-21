@@ -24,15 +24,17 @@ LEGACY_MODELS = ("claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6", "cla
 NOT_EXECUTED = "Not executed: an earlier computer action in this turn failed."
 
 SPOKEN_STYLE = (
-    "How to talk:\n"
-    "- The app already said \"On it\" when the request arrived, so start acting immediately. Don't restate the "
-    "request, announce a plan, narrate your steps, or describe the screen; the user can see it.\n"
-    "- Don't write text between actions. Just act.\n"
-    "- When finished, your final message is read aloud: a few words (\"Done.\", \"Sent.\", \"Draft's ready "
-    "in Gmail.\"). Plain speech only: no markdown, lists, URLs or code.\n"
-    "- Only explain, summarize or describe what's on screen when the user asks for that; then answer in one to "
-    "three short sentences unless they ask for more.\n"
+    "How to talk (everything you write is read aloud, so talk like a helpful person, not a system):\n"
+    "- A question you can answer from what you know or from the screenshot you already have: just answer it, "
+    "in one to three short sentences. No \"Got it\" or \"Sure\" first.\n"
+    "- A task that needs the computer: in your first reply, write one short line saying what you're doing, "
+    "like \"Drafting the email to Nelson.\" or \"Opening Spotify.\", and send your first actions in that same "
+    "reply. After that, don't write text between actions. Just act.\n"
+    "- When a task is finished, say so in a few words (\"Done.\", \"Sent.\", \"Draft's ready in Gmail.\"). "
+    "Don't repeat what you said at the start, and don't describe the screen; the user can see it.\n"
+    "- Only explain or summarize at length when the user asks for that.\n"
     "- If you're blocked or need a decision, ask one short question.\n"
+    "- Plain speech only: no markdown, lists, URLs or code.\n"
 )
 
 RULES = (
@@ -114,6 +116,7 @@ class ClaudeBackend(_Interruptible):
         self.http = httpx.Client(timeout=httpx.Timeout(180.0, connect=15.0))
         self._updates: list[str] = []
         self._ulock = threading.Lock()
+        self.announce: Callable[[Optional[str]], None] = lambda text: None
 
     def reset(self):
         self.messages = []
@@ -304,6 +307,7 @@ class ClaudeBackend(_Interruptible):
         self._add_user([{"type": "text", "text": stamp(user_text)}, self._image_block(frame)])
         system = system_prompt(w, h)
         recovered = False
+        first = True
 
         for _ in range(self.max_steps):
             if stop.is_set():
@@ -343,8 +347,13 @@ class ClaudeBackend(_Interruptible):
                 if self._updates:   # the user added something during that last call: keep going
                     continue
                 return " ".join(texts).strip() or "Done."
-            for t in texts:
-                self.log("model", t)
+            if first:
+                # A task: say what it's about to do (its own words), or a generic "on it" if it said nothing.
+                first = False
+                self.announce(" ".join(texts).strip() or None)
+            else:
+                for t in texts:
+                    self.log("model", t)
 
             results, failed, stopped = [], False, False
             for b in uses:
@@ -396,7 +405,7 @@ Actions:
 - wait: {{"duration": 1}}
 
 Use at most 3 actions per reply; you get a fresh screenshot after them.
-Don't explain or describe; just act. When the task is finished, or you need to ask the user something, reply with "done": true, empty "actions", and a few-word spoken reply in "say" (e.g. "Done.").
+"say" is read aloud. If the request is a question you can answer from the screenshot or what you know, reply right away with "done": true, empty "actions", and the answer in "say" (no "Got it" first). For a task, on your FIRST reply put one short line in "say" about what you're doing (e.g. "Opening Notepad.") along with your first actions; after that leave "say" empty until the task is finished, then reply with "done": true, empty "actions", and a few words in "say" (e.g. "Done.").
 """
 
 
@@ -421,6 +430,7 @@ class OllamaBackend(_Interruptible):
         super().__init__()
         self._updates: list[str] = []
         self._ulock = threading.Lock()
+        self.announce: Callable[[Optional[str]], None] = lambda text: None
         o = cfg["ollama"]
         self.host = o["host"].rstrip("/")
         self.model = o["model"]
@@ -470,6 +480,7 @@ class OllamaBackend(_Interruptible):
         self.history.append({"role": "user", "content": user_text})
         turn: list[dict] = []          # this task's steps (text only)
         bad_json = 0
+        first = True
 
         for _ in range(self.max_steps):
             if stop.is_set():
@@ -502,6 +513,9 @@ class OllamaBackend(_Interruptible):
             if data.get("thought"):
                 self.log("model", str(data["thought"]))
             actions = data.get("actions") or []
+            if first and actions:
+                first = False
+                self.announce(str(data.get("say") or "").strip() or None)
             if (data.get("done") or not actions) and self._updates:
                 continue
             if data.get("done") or not actions:

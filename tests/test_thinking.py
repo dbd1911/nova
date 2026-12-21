@@ -160,3 +160,40 @@ def test_poisoned_history_recovers():
                                                      {"type": "text", "text": "hi"}]}]
     # new-task prep strips old thinking, so this works without needing recovery
     assert be.run("new", threading.Event()) == "recovered"
+
+
+def test_task_announces_its_opening_line_once():
+    script = [
+        lambda p: [think(), {"type": "text", "text": "Opening Notepad."},
+                   {"type": "tool_use", "id": "a", "name": "key", "input": {"text": "super"}, "toolset_name": "computer"}],
+        lambda p: [think(), {"type": "text", "text": "Typing now."},
+                   {"type": "tool_use", "id": "b", "name": "type", "input": {"text": "notepad"}, "toolset_name": "computer"}],
+        final("Done."),
+    ]
+    be, api, logs = make(script)
+    said = []
+    be.announce = said.append
+    assert be.run("open notepad", threading.Event()) == "Done."
+    assert said == ["Opening Notepad."]
+    assert ("model", "Typing now.") in logs
+
+
+def test_question_is_answered_without_announcing():
+    be, api, logs = make([final("It's 3 PM in Tokyo.")])
+    said = []
+    be.announce = said.append
+    assert be.run("what time is it in Tokyo?", threading.Event()) == "It's 3 PM in Tokyo."
+    assert said == []
+
+
+def test_silent_first_step_asks_for_a_generic_ack():
+    be, api, logs = make([step("screenshot", {}, 1), final("Done.")])
+    said = []
+    be.announce = said.append
+    be.run("look", threading.Event())
+    assert said == [None]
+
+
+def test_prompt_rules_out_canned_acknowledgements():
+    p = B.system_prompt(1366, 768)
+    assert "just answer it" in p and "No \"Got it\"" in p

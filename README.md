@@ -19,7 +19,7 @@
 ## What it does
 
 - **Always-on listening.** Turn the mic on once and just talk. A pause ends each request, and requests run back to back.
-- **Acts first, talks little.** It says "On it" once, does everything you asked, then tells you it's done in a few words. It only explains things when you ask.
+- **Talks like a person.** Ask a question and it just answers. Give it a task and it says in a few words what it's doing ("Opening Spotify."), does it, then tells you when it's done. It only explains things when you ask.
 - **Correct it as it works.** Say "no, the other one" while it's working and it adjusts. Say "stop" to cancel. The mic pauses while Nova speaks, so it never hears itself.
 - **Natural voice.** Replies use Microsoft's neural voices, with built-in Windows voices as an offline fallback.
 - **Your choice of brain.** Claude (via the Anthropic API, using Claude's computer-use toolset) or a local vision model through Ollama.
@@ -73,7 +73,7 @@ If nothing appears, run **`run-debug.bat`** to see the error. Logs go to `logs\o
 
 **Hotkeys:** Ctrl+Alt+M (mic), Ctrl+Alt+X (stop) and Ctrl+Alt+O (panel) are the defaults. If another app already uses one, Nova automatically picks a free alternative (for example Ctrl+Alt+N for the mic) and says which in the panel's log. Ctrl+Alt+Space isn't used because the Claude desktop app owns it.
 
-**While Nova is talking** the mic is paused, so it never hears itself and never interrupts itself. Its replies are short: a quick "On it" when it starts and a few words when it's done. Press Ctrl+Alt+X to silence it. If you use headphones and want to be able to talk over it, turn on **"Let me talk over Nova"** in Settings.
+**While Nova is talking** the mic is paused, so it never hears itself and never interrupts itself. Its replies are short: a few words about what it's doing when it starts a task, and a few words when it's done. Press Ctrl+Alt+X to silence it. If you use headphones and want to be able to talk over it, turn on **"Let me talk over Nova"** in Settings.
 
 ## Configuration
 

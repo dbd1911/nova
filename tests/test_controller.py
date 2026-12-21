@@ -28,6 +28,7 @@ def ctl():
     c.said = []
     c.speaker.say = lambda t: c.said.append(t)
     c.ran = []
+    c.announce_text = {}
     c.task_time = 0.3
 
     class B:
@@ -36,6 +37,9 @@ def ctl():
         def reset(s): pass
         def run(s, text, stop):
             c.ran.append(text)
+            if text.endswith("?"):              # a question: answered directly
+                return f"Answer to {text}"
+            c._announce(c.announce_text.get(text, f"Working on {text}"))   # a task: says what it's doing
             for _ in range(int(c.task_time / 0.02)):
                 if stop.is_set(): raise M.Stopped()
                 time.sleep(0.02)
@@ -71,16 +75,35 @@ def test_split_request_is_merged(ctl):
                        "figured out how to port the app."]
 
 
-def test_one_ack_and_one_final_reply(ctl):
+def test_question_is_answered_without_an_acknowledgement(ctl):
+    ctl.enqueue("What time is it in Tokyo?")
+    pump(1.0)
+    assert ctl.said == ["Answer to What time is it in Tokyo?"], ctl.said
+
+
+def test_task_says_what_it_is_doing_then_done(ctl):
+    ctl.enqueue("open notepad.")
+    pump(1.0)
+    assert ctl.said == ["Working on open notepad.", "Done with open notepad.."], ctl.said
+    assert not [s for s in ctl.said if s in M.ACKS]
+
+
+def test_generic_ack_only_when_the_model_says_nothing(ctl):
+    ctl.announce_text["open notepad."] = None
+    ctl.enqueue("open notepad.")
+    pump(1.0)
+    assert ctl.said[0] in M.ACKS and ctl.said[-1] == "Done with open notepad..", ctl.said
+
+
+def test_back_to_back_tasks_speak_one_final_reply(ctl):
     # three requests in a row: queued behind each other (the task loop hasn't started yet)
     ctl.tasks.put("open notepad.")
     ctl.tasks.put("type hello.")
     ctl.enqueue("save it.")
     pump(2.0)
     assert ctl.ran == ["open notepad.", "type hello.", "save it."]
-    acks = [s for s in ctl.said if s in M.ACKS]
     replies = [s for s in ctl.said if s.startswith("Done with")]
-    assert len(acks) <= 1 and replies == ["Done with save it.."], ctl.said
+    assert replies == ["Done with save it.."], ctl.said
 
 
 def test_correction_mid_task_is_silent(ctl):
@@ -90,7 +113,7 @@ def test_correction_mid_task_is_silent(ctl):
     ctl.on_heard("His name is Nelson.")
     pump(2.5)
     assert ctl.backend.updates == ["His name is Nelson."], (ctl.backend.updates, ctl.ran)
-    assert [s for s in ctl.said if s in M.ACKS] == [ctl.said[0]], ctl.said
+    assert ctl.said == ["Working on write the letter.", "Done with write the letter.."], ctl.said
 
 
 def test_pill_states(ctl):

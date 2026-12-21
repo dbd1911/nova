@@ -7,6 +7,9 @@ All notable changes to Nova are listed here. The format follows [Keep a Changelo
 ### Added
 - Project logo, shown at the top of the README.
 
+### Changed
+- Nova no longer says a canned "Got it" before every answer. Questions are answered directly; for tasks, Nova says in a few words what it's doing as it starts (for example "Opening Spotify."), then a few words when it's done.
+
 ## [1.0.0] - 2026-12-18
 
 First public version.

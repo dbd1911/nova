@@ -70,7 +70,7 @@ DEFAULTS: dict = {
         "vad_aggressiveness": 2,      # 0-3, higher ignores more background noise
         "barge_in": False,            # keep listening while Nova talks so you can talk over it (headphones only)
         "barge_in_ratio": 1.8,        # how much louder than its own echo you must be; raise if it cuts itself off
-        "acknowledge": True,          # say "On it" as soon as a request is heard
+        "acknowledge": True,          # speak Nova's short "here's what I'm doing" line when a task starts
         "mute_while_speaking": True,  # pause the mic while Nova talks, so it never hears itself
         "vocabulary": "Nova, Claude, Chrome, Edge, Gmail, Google, Word, Excel, Outlook, Notepad, Spotify, YouTube, "
                       "File Explorer, desktop, Downloads, Documents, tab, window, email, draft.",
