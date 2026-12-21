@@ -6,8 +6,12 @@ All notable changes to Nova are listed here. The format follows [Keep a Changelo
 
 ### Added
 - Project logo, shown at the top of the README.
+- Cheaper by default: each request starts on Claude Haiku 5.5 and is handed to the main model (Sonnet 5.5) only if Haiku gets stuck. Say "use Sonnet" or "use Haiku" to choose for one request, or set Model choice in Settings.
+- Usage meter: tokens and estimated cost per request, a daily total in the panel, and today's and this month's totals in Settings.
 
 ### Changed
+- After 10 idle minutes Nova starts a fresh conversation instead of resending the old one at full price (`agent.forget_after_minutes`).
+- The step limit per request is now 25 (was 60), so a stuck task can't keep spending. Configs that still had the old default are updated.
 - Nova no longer says a canned "Got it" before every answer. Questions are answered directly; for tasks, Nova says in a few words what it's doing as it starts (for example "Opening Spotify."), then a few words when it's done.
 
 ## [1.0.0] - 2026-12-18

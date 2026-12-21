@@ -75,13 +75,28 @@ If nothing appears, run **`run-debug.bat`** to see the error. Logs go to `logs\o
 
 **While Nova is talking** the mic is paused, so it never hears itself and never interrupts itself. Its replies are short: a few words about what it's doing when it starts a task, and a few words when it's done. Press Ctrl+Alt+X to silence it. If you use headphones and want to be able to talk over it, turn on **"Let me talk over Nova"** in Settings.
 
+## Keeping API costs down
+
+With Claude you pay Anthropic for what Nova uses, mostly the screenshots it sends after each round of actions. Nova keeps that low by default:
+
+- **Haiku first, Sonnet when needed.** Each request starts on Claude Haiku 5.5, which is about 20 times cheaper than Sonnet. If Haiku gets stuck (it's still going after 8 steps, its actions keep failing, or it says it couldn't do something), Nova drops Haiku's attempt and hands the request to the main model (Sonnet 5.5 by default), telling it what was already done. You can choose for a single request: say **"use Sonnet"** or **"use Haiku"** in it. To always use the main model, set **Model choice** to *Always use the main model* in Settings.
+- **A running total.** After every request the panel shows which model handled it, the tokens used and the estimated cost, plus today's total. Settings shows today's and this month's totals. These are estimates from Anthropic's list prices; the [Console](https://console.anthropic.com/) has your real bill.
+- **A fresh start after a break.** After 10 minutes with no requests, Nova forgets the earlier conversation. Anthropic's cache has expired by then, so resending it would cost full price.
+- **A step limit.** A single request stops after 25 steps, so a task that goes wrong can't keep spending.
+
+The surest protection is a **spend limit on your Anthropic account**: set a monthly limit in the [Console](https://console.anthropic.com/), and check whether auto-reload is on.
+
 ## Configuration
 
-Settings (right-click the pill → **Settings…**) covers the common options: backend, model, speed, voice, speech model and wake word. Everything else is in `config.json`, which is created the first time you save Settings. Any key you leave out falls back to the defaults in [`overlay_app/config.py`](overlay_app/config.py). Useful extras:
+Settings (right-click the pill → **Settings…**) covers the common options: backend, model choice, speed, voice, speech model and wake word. Everything else is in `config.json`, which is created the first time you save Settings. Any key you leave out falls back to the defaults in [`overlay_app/config.py`](overlay_app/config.py). Useful extras:
 
 | Key | What it does |
 |---|---|
 | `claude.speed` | `fast`, `balanced` (default) or `thorough`. Trades speed for care. |
+| `claude.routing` | `step_up` (default: Haiku first, main model when needed) or `fixed` (always the main model). |
+| `claude.cheap_model` / `claude.step_up_after` | The model tried first (`claude-haiku-5-5`) and how many of its steps before a long task is handed over (8). |
+| `agent.max_steps` | Steps allowed per request (25). |
+| `agent.forget_after_minutes` | Idle minutes before Nova starts a fresh conversation (10; 0 = never). |
 | `voice.listen_on_start` | Start listening as soon as Nova opens. |
 | `voice.silence_seconds` | How long a pause ends a request (default 0.8). Raise it if you get cut off mid-sentence. |
 | `voice.vocabulary` | Words the speech model should expect, such as app or contact names. |
@@ -113,6 +128,7 @@ panel text box ─────────────────────�
 | File | Role |
 |---|---|
 | `overlay_app/backends.py` | The agent loop. `ClaudeBackend` uses Claude's `computer_toolset_20260801` (or the older `computer_20251124` tool for earlier models); `OllamaBackend` prompts a local vision model for JSON actions. |
+| `overlay_app/usage.py` | Token and cost tracking, saved per day in `logs/usage.json`. |
 | `overlay_app/computer.py` | Screen capture, coordinate scaling and mouse/keyboard execution. |
 | `overlay_app/voice.py` | Always-on listener with talk-over detection, Whisper transcription, and interruptible speech. |
 | `overlay_app/overlay.py` | The status pill, the panel and the Settings dialog (PySide6). |

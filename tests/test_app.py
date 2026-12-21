@@ -160,7 +160,7 @@ class FakeResp:
 
 
 def make_claude(responses, mode="auto", model="claude-sonnet-5-5"):
-    cfg = _merge(DEFAULTS, {"claude": {"model": model, "tool_mode": mode}})
+    cfg = _merge(DEFAULTS, {"claude": {"model": model, "tool_mode": mode, "routing": "fixed"}})
     s = C.Screen(max_long_edge=1366)
     comp = C.Computer(s, settle_delay=0)
     logs = []

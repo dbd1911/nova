@@ -10,7 +10,7 @@ APP_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = APP_DIR / "config.json"
 LOG_DIR = APP_DIR / "logs"
 
-CONFIG_VERSION = 2
+CONFIG_VERSION = 3
 
 HOTKEY_FALLBACKS = {
     "talk": ["<ctrl>+<alt>+m", "<ctrl>+<alt>+n", "<ctrl>+<shift>+m", "<ctrl>+<alt>+f9"],
@@ -23,7 +23,13 @@ DEFAULTS: dict = {
     # "claude" or "ollama"
     "backend": "claude",
     "claude": {
+        # Main model: handles hard requests and anything the cheap model hands over.
         "model": "claude-sonnet-5-5",
+        # "step_up": try each request on cheap_model first (about 20x cheaper) and hand it to the main model
+        # when it gets stuck. "fixed": always use the main model.
+        "routing": "step_up",
+        "cheap_model": "claude-haiku-5-5",
+        "step_up_after": 8,           # cheap-model steps before handing a long task over
         # "auto" picks the toolset for current models, the legacy tool for older ones.
         # Force with "toolset" (computer_toolset_20260801) or "legacy" (computer_20251124).
         "tool_mode": "auto",
@@ -54,7 +60,8 @@ DEFAULTS: dict = {
         "jpeg_quality": 80,
     },
     "agent": {
-        "max_steps": 60,
+        "max_steps": 25,              # stops a stuck task from running up the bill
+        "forget_after_minutes": 10,   # start a fresh conversation after this long idle (0 = never)
         "keep_screenshots": 3,
         "settle_delay": 0.25,
     },
@@ -73,7 +80,7 @@ DEFAULTS: dict = {
         "acknowledge": True,          # speak Nova's short "here's what I'm doing" line when a task starts
         "mute_while_speaking": True,  # pause the mic while Nova talks, so it never hears itself
         "vocabulary": "Nova, Claude, Chrome, Edge, Gmail, Google, Word, Excel, Outlook, Notepad, Spotify, YouTube, "
-                      "File Explorer, desktop, Downloads, Documents, tab, window, email, draft.",
+                      "File Explorer, desktop, Downloads, Documents, tab, window, email, draft, Sonnet, Haiku.",
         "ignore_fillers": True,       # don't treat a lone "okay"/"um" as a request
         "wake_word": "",              # e.g. "computer": only requests starting with it are acted on
         "sample_rate": 16000,
@@ -123,7 +130,15 @@ def _migrate(data: dict) -> dict:
         v = data.get("voice", {})
         if v.get("barge_in") is True:                  # old default; caused Nova to hear itself
             v["barge_in"] = False
-        data["config_version"] = CONFIG_VERSION
+    if data.get("config_version", 1) < 3:
+        a = data.get("agent", {})
+        if a.get("max_steps") == 60:                   # old default
+            a["max_steps"] = DEFAULTS["agent"]["max_steps"]
+        v = data.get("voice", {})
+        vocab = v.get("vocabulary")
+        if isinstance(vocab, str) and "Haiku" not in vocab:   # so "use Sonnet" / "use Haiku" are heard right
+            v["vocabulary"] = vocab.rstrip(" .,") + ", Sonnet, Haiku."
+    data["config_version"] = CONFIG_VERSION
     return data
 
 

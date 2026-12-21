@@ -20,6 +20,7 @@ class FakeAPI:
         self.script = script   # list of callables(payload)->content
         self.calls = []
         self.payloads = []
+        self.usage = {}
 
     def post(self, url, headers=None, json=None):
         payload = copy.deepcopy(json)
@@ -35,13 +36,14 @@ class FakeAPI:
                         return FakeResp({"error": {"message": f"messages.{i}.content.{j}: Invalid `signature` in `thinking` block. The block is bound to a different conversation."}}, 400)
         # tool-use turn must keep its thinking
         last_a = [m for m in msgs if m["role"] == "assistant"]
-        if last_a and msgs[-1]["role"] == "user" and any(b.get("type") == "tool_result" for b in msgs[-1]["content"]):
+        if (payload["model"].startswith("claude-sonnet") and last_a and msgs[-1]["role"] == "user"
+                and any(b.get("type") == "tool_result" for b in msgs[-1]["content"])):
             if not any(b.get("type") == "thinking" for b in last_a[-1]["content"]):
                 return FakeResp({"error": {"message": "thinking block required in tool-use turn"}}, 400)
         content = self.script.pop(0)(payload)
         if content and content[0].get("type") == "thinking":
             content[0]["signature"] = hashlib.sha1((canon(msgs) + canon([])).encode()).hexdigest()
-        return FakeResp({"content": content})
+        return FakeResp({"content": content, "usage": self.usage})
 
 
 def think():
@@ -57,7 +59,10 @@ def final(text):
 
 
 def make(script, **cfgover):
-    cfg = _merge(DEFAULTS, {"claude": {"model": "claude-sonnet-5-5"}, "agent": {"keep_screenshots": 2}, **cfgover})
+    over = {"claude": {"model": "claude-sonnet-5-5", "routing": "fixed"}, "agent": {"keep_screenshots": 2}}
+    for k, v in cfgover.items():
+        over[k] = {**over.get(k, {}), **v} if isinstance(v, dict) else v
+    cfg = _merge(DEFAULTS, over)
     s = C.Screen(max_long_edge=1366, image_format="jpeg")
     comp = C.Computer(s, settle_delay=0)
     logs = []

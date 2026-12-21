@@ -12,6 +12,8 @@ from PySide6.QtWidgets import (
 )
 
 from . import winutil
+from .config import LOG_DIR
+from .usage import UsageMeter, fmt_cost
 from .voice import NATURAL_VOICES
 
 STATE_COLORS = {
@@ -278,7 +280,7 @@ class Overlay(QWidget):
 
     def add_log(self, kind: str, text: str):
         prefix = {"action": "▸ ", "model": "· ", "reply": "◆ ", "error": "! ", "info": "  ", "user": "» ",
-                  "timing": "    ⏱ ", "queued": "+ "}.get(kind, "  ")
+                  "timing": "    ⏱ ", "queued": "+ ", "usage": "    $ "}.get(kind, "  ")
         self.log_view.appendPlainText(prefix + text)
         sb = self.log_view.verticalScrollBar()
         sb.setValue(sb.maximum())
@@ -540,11 +542,20 @@ class SettingsDialog(QDialog):
         self.backend.setCurrentText(cfg["backend"])
         f.addRow("Backend", self.backend)
 
+        self.routing = QComboBox()
+        self.routing.addItem("Automatic: Haiku first, main model when needed (cheapest)", "step_up")
+        self.routing.addItem("Always use the main model", "fixed")
+        self.routing.setCurrentIndex(0 if cfg["claude"].get("routing", "step_up") == "step_up" else 1)
+        self.routing.setToolTip("Automatic tries each request on Claude Haiku (about 20x cheaper) and hands it to "
+                                "the main model if Haiku gets stuck. Say \"use Sonnet\" or \"use Haiku\" "
+                                "in a request to choose for that request.")
+        f.addRow("Model choice", self.routing)
+
         self.claude_model = QComboBox()
         self.claude_model.setEditable(True)
         self.claude_model.addItems(["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"])
         self.claude_model.setCurrentText(cfg["claude"]["model"])
-        f.addRow("Claude model", self.claude_model)
+        f.addRow("Main Claude model", self.claude_model)
 
         self.speed = QComboBox()
         self.speed.addItems(["fast", "balanced", "thorough"])
@@ -557,6 +568,12 @@ class SettingsDialog(QDialog):
         self.api_key.setEchoMode(QLineEdit.Password)
         self.api_key.setPlaceholderText("Empty = use ANTHROPIC_API_KEY environment variable")
         f.addRow("Anthropic API key", self.api_key)
+
+        today, month = UsageMeter(LOG_DIR / "usage.json").totals()
+        spend = QLabel(f"Today {fmt_cost(today)} · this month {fmt_cost(month)} (estimate; "
+                       "<a href='https://console.anthropic.com/'>Console</a> has the real bill)")
+        spend.setOpenExternalLinks(True)
+        f.addRow("Claude API spend", spend)
 
         self.ollama_host = QLineEdit(cfg["ollama"]["host"])
         f.addRow("Ollama host", self.ollama_host)
@@ -639,6 +656,7 @@ class SettingsDialog(QDialog):
         c = self.cfg
         c["backend"] = self.backend.currentText()
         c["claude"]["model"] = self.claude_model.currentText().strip()
+        c["claude"]["routing"] = self.routing.currentData()
         c["claude"]["api_key"] = self.api_key.text().strip()
         c["claude"]["speed"] = self.speed.currentText()
         c["ollama"]["host"] = self.ollama_host.text().strip()

@@ -14,6 +14,7 @@ from typing import Callable, Optional
 import httpx
 
 from .computer import Computer, Stopped, describe
+from .usage import UsageMeter, short_name
 
 log = logging.getLogger("overlay.backend")
 
@@ -77,6 +78,21 @@ class ApiError(RuntimeError):
 
 SPEED_EFFORT = {"fast": "low", "balanced": "medium", "thorough": None}
 
+# "use Sonnet for this", "with the smart model" / "use Haiku", "with the fast model"
+ASK_STRONG = re.compile(r"\b(use|using|with|switch to)\s+(the\s+)?(sonnet|opus|smart(er)?\s+model|"
+                        r"big(ger)?\s+model|best\s+model)\b", re.I)
+ASK_CHEAP = re.compile(r"\b(use|using|with|switch to)\s+(the\s+)?(haiku|fast(er)?\s+model|"
+                       r"cheap(er)?\s+model|quick(er)?\s+model)\b", re.I)
+# A final reply that admits it didn't get there.
+GAVE_UP = re.compile(r"\b(can't|cannot|can not|couldn't|could not|wasn't able|was not able|unable to|"
+                     r"not able to|failed to|didn't work|did not work)\b", re.I)
+STEP_UP_NOTE = (
+    "Note: a faster assistant started on this request and handed it to you ({reason}). "
+    "{done}The screen may have changed since the request. Look at the current screenshot, keep whatever "
+    "already worked, undo anything that went wrong, and finish the request. You don't need to announce "
+    "anything first; just act."
+)
+
 
 class _Interruptible:
     """Runs blocking HTTP calls on a helper thread so Stop takes effect immediately."""
@@ -98,15 +114,19 @@ class ClaudeBackend(_Interruptible):
     def __init__(self, cfg: dict, api_key: str, computer: Computer, log: LogFn, status: StatusFn):
         super().__init__()
         c = cfg["claude"]
-        self.model = c["model"]
+        self.main_model = c["model"].strip()
+        self.cheap_model = (c.get("cheap_model") or "").strip()
+        # "step_up": start each request on the cheap model, hand it to the main model when it gets stuck.
+        # "fixed": always use the main model.
+        self.routing = c.get("routing", "step_up")
+        self.step_up_after = max(2, int(c.get("step_up_after", 8)))
+        self.tool_mode = c.get("tool_mode", "auto")
         self.max_tokens = int(c.get("max_tokens", 4096))
         self.base_url = c.get("base_url", "https://api.anthropic.com").rstrip("/")
-        mode = c.get("tool_mode", "auto")
-        if mode == "auto":
-            mode = "legacy" if self.model.startswith(LEGACY_MODELS) else "toolset"
-        self.mode = mode
+        self._use(self.main_model)
         self.speed = c.get("speed", "balanced")
-        self.speed_overrides_ok = True
+        self._no_speed: set[str] = set()   # models that rejected the speed settings
+        self.usage = UsageMeter()
         self.api_key = api_key
         self.computer = computer
         self.log, self.status = log, status
@@ -122,6 +142,31 @@ class ClaudeBackend(_Interruptible):
         self.messages = []
         with self._ulock:
             self._updates.clear()
+
+    # -- which model
+    def _use(self, model: str):
+        self.model = model
+        mode = self.tool_mode
+        if mode == "auto":
+            mode = "legacy" if model.startswith(LEGACY_MODELS) else "toolset"
+        self.mode = mode
+
+    @property
+    def stepping_up(self) -> bool:
+        return self.routing == "step_up" and bool(self.cheap_model) and self.cheap_model != self.main_model
+
+    def strong_model(self) -> str:
+        return self.main_model if self.main_model != self.cheap_model else "claude-sonnet-5-5"
+
+    def pick_model(self, text: str) -> tuple[str, str]:
+        """Returns (model, why): why is "asked" (the user named a model), "auto" (may step up) or "fixed"."""
+        if ASK_STRONG.search(text):
+            return self.strong_model(), "asked"
+        if ASK_CHEAP.search(text) and self.cheap_model:
+            return self.cheap_model, "asked"
+        if self.stepping_up:
+            return self.cheap_model, "auto"
+        return self.main_model, "fixed"
 
     def add_update(self, text: str):
         """Something the user said while a task is running; folded into the next request."""
@@ -151,7 +196,7 @@ class ClaudeBackend(_Interruptible):
     def _speed_params(self) -> dict:
         """Lower effort and minimal thinking make each step much faster."""
         effort = SPEED_EFFORT.get(self.speed)
-        if not effort or not self.speed_overrides_ok:
+        if not effort or self.model in self._no_speed:
             return {}
         p: dict = {"output_config": {"effort": effort}}
         if self.model.startswith("claude-sonnet-5-5"):
@@ -174,9 +219,9 @@ class ClaudeBackend(_Interruptible):
                 msg = r.json().get("error", {}).get("message", r.text)
             except Exception:
                 msg = r.text
-            if r.status_code == 400 and self.speed_overrides_ok and self._speed_params() and any(
+            if r.status_code == 400 and self._speed_params() and any(
                     k in msg for k in ("effort", "output_config", "between_tools", "thinking.type")):
-                self.speed_overrides_ok = False
+                self._no_speed.add(self.model)
                 self.log("info", "This model doesn't accept the speed setting; using its defaults.")
                 continue
             if r.status_code in (429, 500, 502, 503, 529) and attempt < 4:
@@ -292,28 +337,59 @@ class ClaudeBackend(_Interruptible):
 
     # -- the loop
     def run(self, user_text: str, stop: threading.Event) -> str:
+        self.usage.start_task()
         try:
             return self._run(user_text, stop)
         except Exception:
             self._rollback_open_turn()
             raise
+        finally:
+            summary = self.usage.finish_task()
+            if summary:
+                self.log("usage", summary)
+
+    def _step_up(self, task_start: int, user_text: str, actions: list[str], corrections: list[dict],
+                 reason: str):
+        """Throw away the cheap model's attempt at this request and start it again on the strong model."""
+        del self.messages[task_start:]
+        self._use(self.strong_model())
+        self.log("info", f"Handing this to {short_name(self.model)} ({reason}).")
+        done = ""
+        if actions:
+            done = "What it already did: " + "; ".join(actions[-12:]) + ". "
+        note = STEP_UP_NOTE.format(reason=reason, done=done)
+        frame = self.computer.screen.capture()
+        # anything the user added while the cheap model worked still applies
+        self._add_user([{"type": "text", "text": stamp(user_text) + "\n\n" + note}, *corrections,
+                        self._image_block(frame)])
 
     def _run(self, user_text: str, stop: threading.Event) -> str:
         if not self.api_key:
             raise RuntimeError("No Anthropic API key. Set ANTHROPIC_API_KEY or add it in Settings.")
         self._prepare_new_task()
+        model, why = self.pick_model(user_text)
+        self._use(model)
+        if why == "asked":
+            self.log("info", f"Using {short_name(model)} for this request.")
+        can_step_up = why == "auto"
+        task_start = len(self.messages)
         frame = self.computer.screen.capture()
         w, h = frame.width, frame.height
         self._add_user([{"type": "text", "text": stamp(user_text)}, self._image_block(frame)])
         system = system_prompt(w, h)
         recovered = False
         first = True
+        steps, tool_errors = 0, 0
+        actions: list[str] = []
 
-        for _ in range(self.max_steps):
+        corrections: list[dict] = []
+        # a step-up gets a fresh budget of steps on the main model
+        for _ in range(self.max_steps + (self.step_up_after if can_step_up else 0)):
             if stop.is_set():
                 raise Stopped()
             upd = self._updates_block()
             if upd:
+                corrections.append(upd)
                 self._add_user([upd])
             self.status("thinking", "Thinking…")
             self._mark_cache()
@@ -327,6 +403,11 @@ class ClaudeBackend(_Interruptible):
                     "messages": self.messages,
                 }, stop)
             except ApiError as e:
+                if can_step_up and e.status_code not in (401, 403):
+                    # the cheap model can't take this request (unsupported, too long...): let the main one try
+                    can_step_up = False
+                    self._step_up(task_start, user_text, actions, corrections, f"{short_name(self.model)} returned an error")
+                    continue
                 if e.status_code != 400 or recovered:
                     raise
                 # History got into a state the API rejects: start this request over on a clean slate
@@ -335,10 +416,12 @@ class ClaudeBackend(_Interruptible):
                 self.log("info", "API rejected the conversation history; clearing it and retrying.")
                 log.warning("400, resetting history: %s", e.api_message)
                 self.messages = []
+                task_start = 0
                 frame = self.computer.screen.capture()
                 self._add_user([{"type": "text", "text": stamp(user_text)}, self._image_block(frame)])
                 continue
-            self.log("timing", f"Claude {time.time() - t0:.1f}s")
+            self.log("timing", f"{short_name(self.model)} {time.time() - t0:.1f}s")
+            self.usage.add(self.model, resp.get("usage") or {})
             content = resp.get("content", [])
             self.messages.append({"role": "assistant", "content": content})
             texts = [b["text"] for b in content if b.get("type") == "text" and b.get("text", "").strip()]
@@ -346,7 +429,12 @@ class ClaudeBackend(_Interruptible):
             if not uses:
                 if self._updates:   # the user added something during that last call: keep going
                     continue
-                return " ".join(texts).strip() or "Done."
+                reply = " ".join(texts).strip() or "Done."
+                if can_step_up and GAVE_UP.search(reply):
+                    can_step_up = False
+                    self._step_up(task_start, user_text, actions, corrections, f"it said: {reply[:120]}")
+                    continue
+                return reply
             if first:
                 # A task: say what it's about to do (its own words), or a generic "on it" if it said nothing.
                 first = False
@@ -364,6 +452,7 @@ class ClaudeBackend(_Interruptible):
                     name, inp = self._normalize(b)
                     self.status("acting", describe(name, inp))
                     self.log("action", describe(name, inp))
+                    actions.append(describe(name, inp))
                     kind, out = self.computer.execute(name, inp, stop)
                     if kind == "image":
                         results.append(self._result(b["id"], [self._image_block(out)]))
@@ -374,6 +463,7 @@ class ClaudeBackend(_Interruptible):
                     results.append(self._result(b["id"], "Stopped by the user.", True))
                 except Exception as e:  # report the failure to the model and skip the rest of the batch
                     failed = True
+                    tool_errors += 1
                     self.log("error", f"{b.get('name')}: {e}")
                     results.append(self._result(b["id"], f"Error: {e}", True))
 
@@ -386,6 +476,12 @@ class ClaudeBackend(_Interruptible):
             self.messages.append({"role": "user", "content": results})
             if stopped:
                 raise Stopped()
+            steps += 1
+            if can_step_up and (steps >= self.step_up_after or tool_errors >= 2):
+                can_step_up = False
+                why_up = (f"still going after {steps} steps" if steps >= self.step_up_after
+                          else "its actions kept failing")
+                self._step_up(task_start, user_text, actions, corrections, why_up)
         return "I stopped because I reached the step limit for one request."
 
 

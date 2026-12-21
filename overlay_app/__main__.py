@@ -19,6 +19,7 @@ from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from .backends import ClaudeBackend, OllamaBackend  # noqa: E402
+from .usage import short_name  # noqa: E402
 from .computer import Computer, Screen, Stopped  # noqa: E402
 from .config import HOTKEY_FALLBACKS, LOG_DIR, anthropic_key, load_config, save_config  # noqa: E402
 from .hotkeys import start_hotkeys  # noqa: E402
@@ -77,6 +78,7 @@ class Controller:
         self._pending_due = 0.0
         self._pending_lock = threading.Lock()
         self._last_ack = 0.0
+        self._last_task_end = 0.0
 
         b, o = self.bridge, self.overlay
         b.invoke.connect(lambda job: job())
@@ -283,8 +285,15 @@ class Controller:
             self.backend = OllamaBackend(cfg, computer, emit_log, emit_status)
         else:
             self.backend = ClaudeBackend(cfg, anthropic_key(cfg), computer, emit_log, emit_status)
+            self.backend.usage.attach(LOG_DIR / "usage.json")
         self.backend.announce = self._announce
-        label = f"{cfg['backend']}: {cfg['ollama']['model'] if use_ollama else cfg['claude']['model']}"
+        if use_ollama:
+            label = f"ollama: {cfg['ollama']['model']}"
+        elif self.backend.stepping_up:
+            label = (f"claude: {short_name(self.backend.cheap_model)} first, "
+                     f"{short_name(self.backend.main_model)} when needed")
+        else:
+            label = f"claude: {cfg['claude']['model']}"
         log.info("Nova %s, backend %s", __version__, label)
         self.bridge.log.emit("info", f"Nova {__version__} · {label}")
 
@@ -550,6 +559,7 @@ class Controller:
                 self.busy = True
                 self.bridge.heard.emit(text)
                 self.bridge.log.emit("user", text)
+                self._forget_if_idle()
                 t0 = time.time()
                 try:
                     reply = self.backend.run(text, stop)
@@ -573,7 +583,18 @@ class Controller:
                     self.speaker.say("Something went wrong.")
                 finally:
                     self.busy = False
+                    self._last_task_end = time.time()
             self.refresh_status()
+
+    def _forget_if_idle(self):
+        """After a long pause the API's cache has expired, so resending the old conversation costs full price.
+        Start fresh instead; a follow-up right after a task still has the context."""
+        minutes = float(self.cfg["agent"].get("forget_after_minutes", 10) or 0)
+        if minutes <= 0 or not self._last_task_end or not getattr(self.backend, "messages", None):
+            return
+        if time.time() - self._last_task_end > minutes * 60:
+            self.backend.reset()
+            self.bridge.log.emit("info", "Starting a fresh conversation after a break.")
 
     def _clear_queue(self) -> int:
         n = 0

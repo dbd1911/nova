@@ -32,9 +32,9 @@ def ctl():
     c.task_time = 0.3
 
     class B:
-        def __init__(s): s.updates = []
+        def __init__(s): s.updates, s.messages, s.resets = [], ["earlier"], 0
         def add_update(s, t): s.updates.append(t)
-        def reset(s): pass
+        def reset(s): s.resets += 1; s.messages = []
         def run(s, text, stop):
             c.ran.append(text)
             if text.endswith("?"):              # a question: answered directly
@@ -128,3 +128,27 @@ def test_pill_states(ctl):
     assert o.label == "Listening"
     o.set_listening(False); o.set_status("idle", "Mic off")
     assert o.label == "Off"
+
+
+def test_fresh_conversation_after_a_break(ctl):
+    ctl.enqueue("open notepad.")
+    pump(1.0)
+    assert ctl.backend.resets == 0
+    ctl.enqueue("type hello.")                 # right after: keeps the context
+    pump(1.0)
+    assert ctl.backend.resets == 0
+    ctl.backend.messages = ["earlier"]
+    ctl._last_task_end -= 11 * 60              # pretend 11 minutes passed
+    ctl.enqueue("save it.")
+    pump(1.0)
+    assert ctl.backend.resets == 1
+
+
+def test_idle_reset_can_be_turned_off(ctl):
+    ctl.cfg["agent"]["forget_after_minutes"] = 0
+    ctl.enqueue("open notepad.")
+    pump(1.0)
+    ctl._last_task_end -= 60 * 60
+    ctl.enqueue("save it.")
+    pump(1.0)
+    assert ctl.backend.resets == 0
